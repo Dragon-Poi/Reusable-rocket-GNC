@@ -1,0 +1,104 @@
+<!doctype html>
+<!-- 由 replay.py 填充数据并生成独立报告。这里保留页面结构、样式与浏览器端交互。 -->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>飞行回放 · $name</title>
+  <style>
+    :root { color-scheme: light; font: 15px/1.5 system-ui, "Microsoft YaHei", sans-serif; color: #223630; background: #edf3f1; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 1520px; margin: auto; padding: clamp(16px, 3vw, 44px); }
+    header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin-bottom: 16px; }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: clamp(24px, 3vw, 36px); }
+    h2 { font-size: 18px; }
+    .context { color: #4c675e; overflow-wrap: anywhere; }
+    .controls, .panel { background: white; border: 1px solid #d3e1dc; border-radius: 14px; }
+    .controls { display: grid; grid-template-columns: max-content minmax(100px, 1fr) max-content; gap: 6px 14px; align-items: center; padding: 12px 16px; }
+    .controls input { width: 100%; margin: 0; accent-color: #a9431e; }
+    .controls output { grid-column: 1 / -1; overflow-wrap: anywhere; }
+    .time { font-variant-numeric: tabular-nums; }
+    /* 宽屏并排显示轨迹与遥测。窄屏时切为单列并缩短轨迹区高度。 */
+    .charts { margin-top: 14px; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 14px; }
+    .panel { min-width: 0; padding: 14px 12px 8px; }
+    .panel h2, .panel p { margin-inline: 5px; }
+    .panel p { margin-top: 4px; }
+    #trajectory, #telemetry { height: 570px !important; }
+    .error { color: #8c2c17; margin-top: 12px; overflow-wrap: anywhere; }
+    @media (max-width: 950px) {
+      .charts { grid-template-columns: minmax(0, 1fr); }
+      #trajectory { height: 440px !important; }
+    }
+    @media (max-width: 480px) {
+      .panel { padding-inline: 4px; }
+      #trajectory { height: 340px !important; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>飞行回放</h1>
+      <p class="context">$name</p>
+    </header>
+    <div class="controls">
+      <label for="sample">回放时间</label>
+      <!-- 滑块存储采样索引，实际经过时间显示在旁边。等两幅图加载后才启用。 -->
+      <input id="sample" type="range" min="0" max="$last" value="$first" step="1" disabled>
+      <span class="time" id="clock" aria-hidden="true"></span>
+      <output for="sample" id="sample-info" class="context"></output>
+    </div>
+    <!-- 错误事件由生成器插入，轨迹和遥测片段则由 Plotly 生成。第一幅图包含离线使用的脚本。 -->
+    $errors
+    <div class="charts">
+      <section class="panel" aria-labelledby="track-title">
+        <h2 id="track-title">三维飞行轨迹</h2>
+        <p class="context">$note</p>
+        $trajectory
+      </section>
+      <section class="panel" aria-labelledby="telemetry-title">
+        <h2 id="telemetry-title">遥测曲线</h2>
+        <p class="context">实测推力采于当帧指令下发前。灰色竖线标出阶段切换。</p>
+        $telemetry
+      </section>
+    </div>
+  </main>
+  <script>
+    window.addEventListener("load", () => {
+      const slider = document.getElementById("sample");
+      const clock = document.getElementById("clock");
+      const info = document.getElementById("sample-info");
+      const trajectory = document.getElementById("trajectory");
+      const telemetry = document.getElementById("telemetry");
+      // 第一条轨迹存放完整采样，第二条只画当前采样的标记点。
+      const path = trajectory.data[0];
+
+      function select(index) {
+        // 额外数据的字段顺序由 replay.py 固定，与轨迹坐标使用同一个索引。
+        const [time, phase, reason, status, margin] = path.customdata[index];
+        slider.value = index;
+        clock.textContent = time.toFixed(2) + " s";
+        slider.setAttribute("aria-valuetext", clock.textContent);
+        info.textContent = [phase, reason === "hold" ? "" : reason, status, "制动余量 " + margin]
+          .filter(Boolean).join(" · ");
+        // 只改动当前点和遥测图的时间竖线，整段轨迹与阶段换线留在原位。
+        Plotly.restyle(trajectory, { x: [[path.x[index]]], y: [[path.y[index]]], z: [[path.z[index]]] }, [1]);
+        Plotly.relayout(telemetry, { "shapes[0].x0": time, "shapes[0].x1": time });
+      }
+
+      slider.disabled = slider.min === slider.max;
+      slider.addEventListener("input", () => select(Number(slider.value)));
+      // 点击曲线或原始轨迹也可跳转到对应采样。单采样报告禁用拖动。
+      telemetry.on("plotly_click", ({ points }) => {
+        if (points.length) select(points[0].pointNumber);
+      });
+      trajectory.on("plotly_click", ({ points }) => {
+        if (points[0]?.curveNumber === 0) select(points[0].pointNumber);
+      });
+      select(Number(slider.value));
+    });
+  </script>
+</body>
+</html>
