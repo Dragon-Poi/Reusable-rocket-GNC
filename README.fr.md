@@ -1,16 +1,22 @@
-# Décollage et atterrissage de précision dans KSP
+# GNC pour fusées réutilisables dans KSP — Atterrissage de précision avec kRPC
 
 [English](README.md) · [简体中文](README.zh-CN.md) · Français
 
-Ce contrôleur de vol en Python pilote des fusées réutilisables dans Kerbal Space Program (KSP) via kRPC. Il gère le décollage, prévoit l’apogée de la trajectoire et le point de chute, allume le moteur pour corriger la trajectoire si nécessaire, puis règle la poussée et l’attitude jusqu’au contact avec la surface. Il peut aussi prendre en charge un véhicule déjà en vol pour l’atterrissage.
+Ce système de guidage, navigation et commande (GNC) en Python pilote des fusées réutilisables dans Kerbal Space Program (KSP) via kRPC. Il gère le décollage, prévoit l’apogée de la trajectoire et le point de chute, allume le moteur pour corriger la trajectoire si nécessaire, puis règle la poussée et l’attitude jusqu’au contact avec la surface. Il peut aussi prendre en charge un véhicule déjà en vol pour l’atterrissage.
 
 Le projet inclut un simulateur 3D hors ligne qui partage la machine à états, le guidage et les contrôleurs avec l’interface KSP. Les deux modes enregistrent la télémétrie dans un fichier CSV, à partir duquel on peut générer une relecture 3D interactive consultable hors ligne dans un navigateur. Dans KSP, il est également possible d’afficher des vecteurs de suivi pendant le vol.
 
+![Une fusée réutilisable allume son moteur juste au-dessus du toit du VAB dans KSP](docs/images/landing.jpg)
+
+*Approche finale du toit du bâtiment d’assemblage des véhicules (VAB) dans KSP, après un vol qui a atteint environ 20 km au-dessus du pas de tir.*
+
 ## Démarrage rapide
 
-Le projet nécessite **Python 3.10 ou supérieur** et utilise uv pour installer les dépendances définies dans `uv.lock`. Les exemples utilisent Python 3.12 et PowerShell. [Installation d’uv](https://docs.astral.sh/uv/getting-started/installation/)
+Le projet nécessite **Python 3.10 ou supérieur**. Les exemples utilisent Python 3.12 et PowerShell. Après avoir cloné ou téléchargé le projet, exécutez les commandes à la racine du dépôt.
 
-Après avoir cloné ou téléchargé le dépôt, exécutez les commandes suivantes depuis le répertoire qui contient `pyproject.toml`.
+### Avec uv
+
+Installez uv, puis synchronisez les dépendances de `uv.lock` et lancez la simulation hors ligne. [Installation d’uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```powershell
 uv sync --locked --python 3.12
@@ -25,11 +31,26 @@ Générez la relecture avec la commande suivante, puis ouvrez `logs/simulation.h
 uv run --locked -m landing.replay logs/simulation.csv -o logs/simulation.html
 ```
 
+### Avec Python et pip
+
+Lorsque la commande `python` est disponible dans votre terminal, créez un environnement virtuel, installez les dépendances de [`requirements.txt`](requirements.txt), puis lancez la simulation et générez sa relecture.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m landing --simulate --log logs/simulation.csv
+.\.venv\Scripts\python.exe -m landing.replay logs/simulation.csv -o logs/simulation.html
+```
+
+Sous macOS ou Linux, créez l’environnement avec `python3 -m venv .venv` et utilisez `.venv/bin/python` pour les commandes suivantes.
+
 ## Vol dans KSP
+
+Avec une installation via pip, remplacez le préfixe `uv run --locked` des exemples par `.\.venv\Scripts\python.exe` sous Windows ou `.venv/bin/python` sous macOS et Linux. La configuration de kRPC dans le jeu et les paramètres de vol sont les mêmes.
 
 ### Préparer le jeu et la fusée
 
-1. Dans KSP 1.12.5, installez le module **kRPC 0.8.x** compatible avec le client Python. Exécutez `uv tree --locked` pour consulter la version du client fixée par le projet. [Versions de kRPC](https://github.com/krpc/krpc/releases) · [Installation du serveur](https://krpc.github.io/krpc/0.8.0/getting-started.html)
+1. Dans KSP 1.12.5, installez le module **kRPC 0.8.x** compatible avec le client Python. Consultez la version fixée du client Python dans [`requirements.txt`](requirements.txt). [Versions de kRPC](https://github.com/krpc/krpc/releases) · [Installation du serveur](https://krpc.github.io/krpc/0.8.0/getting-started.html)
 2. Chargez une sauvegarde et ouvrez la fenêtre kRPC. Vérifiez que le serveur **Protobuf over TCP/IP** est actif. L’adresse locale par défaut est `127.0.0.1:50000`. [Configuration du serveur kRPC](https://krpc.github.io/krpc/0.8.0/getting-started.html#configuration)
 3. Sélectionnez la fusée et laissez-la se stabiliser sur le pas de tir. Pour un premier essai, utilisez une fusée réutilisable à un étage, équipée d’un moteur principal qu’il est possible d’arrêter et de rallumer, de jambes d’atterrissage et de propulseurs RCS.
 4. Renseignez `--leg-offset-m` avec la distance, mesurée dans l’axe de la fusée, entre le centre de masse et les pieds des jambes déployées, en mètres. Les exemples utilisent **8,5 m**. Utilisez la mesure de votre propre fusée.
@@ -61,6 +82,10 @@ uv run --locked -m landing --leg-offset-m 8.5 --target-height-m 10000 `
 
 `--target-altitude-m` correspond à l’altitude de la surface visée au-dessus du niveau de la mer. `--leg-offset-m` tient compte de la distance entre le centre de masse et les pieds. Pour mesurer un toit, lancez un rayon vertical depuis un point situé au-dessus de la cible avec `space_center.raycast_distance()`, puis transmettez le point d’intersection à `body.altitude_at_position()` pour obtenir son altitude. [API de lancer de rayons de kRPC](https://krpc.github.io/krpc/0.8.0/python/api/space-center/space-center.html)
 
+![La fusée réutilisable repose sur ses pieds d’atterrissage sur l’hélisurface du VAB](docs/images/landed.jpg)
+
+*La fusée a atteint sa cible sur le toit du VAB dans KSP.*
+
 ### Atterrissage seul
 
 Ajoutez `--landing-only` pour prendre en charge un véhicule déjà en descente. La machine à états démarre en descente balistique. Dans KSP, renseignez la cible et la distance entre le centre de masse et les pieds. En simulation, vous pouvez régler la hauteur et la vitesse verticale initiales.
@@ -72,7 +97,7 @@ uv run --locked -m landing --simulate --landing-only --sim-height-m 500 `
 
 ## Options en ligne de commande
 
-Exécutez `uv run --locked -m landing --help` pour afficher l’aide complète. Les durées de vol sont exprimées en temps de jeu.
+Exécutez `uv run --locked -m landing --help` pour afficher l’aide complète. Sous Windows, avec une installation via pip, exécutez `.\.venv\Scripts\python.exe -m landing --help`. Les durées de vol sont exprimées en temps de jeu.
 
 ### Mission et cible
 
@@ -133,6 +158,22 @@ Le budget d’ergols repose sur les ressources accessibles aux moteurs principau
 
 Le contrôleur est conçu pour les vols balistiques à courte distance. Une apogée plus haute ou une cible plus éloignée exige davantage de marge pour freiner et corriger la trajectoire latérale. Lorsque la réserve est atteinte, la machine à états privilégie le freinage. Le CSV indique pourquoi le programme a coupé la poussée de montée avant l’apogée visée ou a sauté une correction.
 
+## Feuille de route technique
+
+La version 0.1.0 correspond à l’implémentation actuelle. Les versions suivantes sont des étapes prévues.
+
+| Version | Objectif | Validation |
+| --- | --- | --- |
+| **0.1.0 · Référence PID** | Le contrôleur actuel associe un PID de vitesse verticale à une commande de position et de vitesse horizontales. Un essai dans KSP a atteint environ 20 km au-dessus du pas de tir et s’est terminé sur le toit du VAB. | Utiliser le vol enregistré comme référence pour l’écart à la cible, les vitesses au contact et la descente finale. |
+| **0.1.1 · Atterrissage avec PID plus progressif** | Commencer le recentrage latéral plus tôt lorsque la marge de freinage le permet, raccourcir l’alignement à basse altitude et adoucir la transition vers la descente finale. Faire évoluer la consigne de vitesse verticale pour limiter les coupures brusques et les rallumages. | Répéter les mêmes vols et comparer la durée d’alignement, la vitesse verticale et la commande de poussée, tout en vérifiant la précision et les vitesses au contact. |
+| **0.2.0 · Premier étage plus grand et LQR latéral** | Concevoir un premier étage capable d’emporter un futur étage supérieur. Régler et évaluer le PID sur ce véhicule, puis utiliser un régulateur linéaire quadratique (LQR) pour la position et la vitesse latérales en approche finale. Conserver le PID vertical et les limites des actionneurs pour la comparaison. | Comparer le temps de stabilisation, le dépassement et la poussée latérale demandée, sur le même véhicule et dans les mêmes scénarios. |
+| **0.3.0 · MPC avec contraintes** | Utiliser une commande prédictive par modèle (MPC) pour coordonner la correction latérale et le freinage vertical sur un horizon glissant, avec des limites explicites de poussée disponible et d’inclinaison commandée. Revenir au contrôleur de référence si le solveur ne produit pas de commande utilisable à temps. | Tester les cas proches des limites et relever l’erreur de suivi, les violations de contraintes, le temps de calcul et les recours au contrôleur de repli. |
+| **0.4.0 · Guidage inspiré de G-FOLD** | Planifier une trajectoire de référence pour la descente propulsée en cherchant à réduire la consommation d’ergols, puis la suivre avec une commande en boucle fermée. | Comparer la consommation et les résultats à l’atterrissage avec le même véhicule, le même état initial et la même commande de suivi. |
+
+**Essais communs.** À partir de la version 0.2.0, utiliser le même premier étage pour comparer les contrôleurs. Répéter les retours au pas de tir et les atterrissages sur le VAB à partir de conditions comparables. Relever l’écart à la cible, les vitesses verticale et horizontale au contact, la durée d’alignement, les variations de commande de poussée et la consommation d’ergols. Comparer séparément les résultats de la simulation hors ligne et de KSP.
+
+**Mission à deux étages.** Développer et tester séparément la mise en orbite de l’étage supérieur. Lorsque celui-ci peut atteindre l’orbite cible de façon répétable et que la récupération du premier étage est reproductible, réunir la séparation, le transfert de commande et la récupération du premier étage dans une même mission KSP.
+
 ## Télémétrie et relecture
 
 ### Vecteurs dans le jeu
@@ -146,6 +187,10 @@ Ajoutez `--draw-vectors` pour afficher des lignes dans la vue de vol de KSP. Ell
 | Orange | Segment reliant la fusée au point de chute prévu sans poussée. Son extrémité est dessinée environ 1 m au-dessus du plan cible. |
 
 L’interface efface les lignes créées pendant l’exécution lorsque le vol se termine.
+
+![Vecteurs kRPC de vitesse, d’orientation commandée et de point de chute prévu au-dessus du VAB dans KSP](docs/images/vector.jpg)
+
+*Vecteurs kRPC affichés pendant l’approche du VAB.*
 
 ### Principaux champs du CSV
 
@@ -171,6 +216,10 @@ uv run --locked -m landing.replay logs/return_to_pad.csv -o logs/return_to_pad.h
 ```
 
 Sans `-o`, le rapport est écrit à côté du CSV, avec le même nom de base et l’extension `.html`. Le fichier intègre Plotly et s’ouvre hors ligne dans un navigateur. Déplacez le curseur temporel ou sélectionnez une mesure sur la trajectoire ou les courbes pour examiner ensemble la position, la phase de vol et la marge de freinage. Les anciens journaux ne contenant que l’altitude s’affichent sous forme de trajectoire verticale. Le fichier [`landing/replay.html`](landing/replay.html) est le modèle utilisé pour générer les rapports.
+
+![Relecture hors ligne avec trajectoire 3D, vitesse verticale, poussée et marge de freinage](docs/images/replay.jpg)
+
+*Relecture du vol d’essai vers le VAB. Le curseur temporel synchronise la trajectoire 3D et les courbes de télémétrie.*
 
 ## Structure du code
 
@@ -209,7 +258,7 @@ flowchart TD
 
 | Symptôme | Vérifications |
 | --- | --- |
-| Connexion kRPC refusée ou échec de la négociation | Chargez une sauvegarde, vérifiez que le serveur TCP/IP écoute et contrôlez `--address` et `--rpc-port`. Consultez la version du client Python avec `uv tree --locked` et vérifiez que le module de jeu prend en charge le même protocole. |
+| Connexion kRPC refusée ou échec de la négociation | Chargez une sauvegarde, vérifiez que le serveur TCP/IP écoute et contrôlez `--address` et `--rpc-port`. Vérifiez la version du client Python dans [`requirements.txt`](requirements.txt) et assurez-vous que le module de jeu prend en charge le même protocole. |
 | Aucun moteur détecté ou poussée insuffisante | Vérifiez le véhicule actif, les étiquettes des pièces, l’étape suivante de la séquence et le rapport poussée-poids. |
 | Le journal affiche `landing_fuel_reserve` ou `skip_correction` | Comparez `main_propellant_mass_kg` à `landing_fuel_budget_kg` et vérifiez le point de chute prévu. Le premier motif indique que la réserve a été atteinte pendant la montée. Le second peut indiquer que le point prévu se trouve déjà dans le rayon cible, que les ergols sont insuffisants ou qu’aucune prévision n’est disponible. |
 | Les gaz varient pendant l’atterrissage | Comparez `target_up_speed_mps`, `plan_target_vertical_speed_mps` et `actuator_throttle`. Le contrôleur ajuste les gaz en fonction de la vitesse de descente cible. |
@@ -227,8 +276,9 @@ Pour mettre à jour le client Python de kRPC, synchronisez la dépendance et vé
 ```powershell
 uv sync --upgrade-package krpc
 uv tree --locked
+uv export --locked --no-emit-project --no-header -o requirements.txt
 ```
 
 Installez le module de jeu à partir de la version correspondante de kRPC. [Mise à jour des dépendances avec uv](https://docs.astral.sh/uv/concepts/projects/sync/#upgrading-locked-package-versions) · [Versions de kRPC](https://github.com/krpc/krpc/releases)
 
-Les répertoires `landing/` et `tests/`, ainsi que `pyproject.toml` et `uv.lock`, fournissent le code source et les dépendances nécessaires pour reproduire les vols et exécuter les tests. Les journaux CSV et les rapports HTML générés à la racine du dépôt ou dans `logs/` peuvent être partagés comme exemples de vol.
+Les répertoires `landing/` et `tests/`, ainsi que `pyproject.toml`, `uv.lock` et `requirements.txt`, fournissent le code source et les dépendances nécessaires pour reproduire les vols et exécuter les tests. Les journaux CSV et les rapports HTML générés à la racine du dépôt ou dans `logs/` peuvent être partagés comme exemples de vol.

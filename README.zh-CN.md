@@ -1,16 +1,22 @@
-# KSP 定点起降控制
+# KSP 可回收火箭 GNC｜kRPC 定点着陆
 
 [English](README.md) · 简体中文 · [Français](README.fr.md)
 
-用 Python 和 kRPC 控制《Kerbal Space Program》中的可回收火箭。从发射台起飞后，程序预测弹道顶点和落点，按需进行落点修正，在下降时控制推力和姿态，直到接地关机。也可以从空中直接接管着陆。
+这是一个用 Python 和 kRPC 为《Kerbal Space Program》可回收火箭实现的制导、导航与控制（GNC）系统。从发射台起飞后，程序预测弹道顶点和落点，按需进行落点修正，在下降时控制推力和姿态，直到接地关机。也可以从空中直接接管着陆。
 
 项目带有三维离线仿真器。仿真与 KSP 共用飞行状态机、制导和控制器。两种模式都能输出飞行 CSV，并生成可在浏览器离线打开的 3D 回放。KSP 飞行时还可开启实时矢量画线。
 
+![KSP 中可回收火箭在组装大楼屋顶上方点火减速](docs/images/landing.jpg)
+
+*从发射台起飞并升至约 20 km 后，火箭进入组装大楼（VAB）屋顶的最后进近。*
+
 ## 快速开始
 
-项目需要 **Python 3.10 或更高版本**，通过 uv 安装 `uv.lock` 中的依赖。下面以 Python 3.12 和 PowerShell 为例。[uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/)
+项目需要 **Python 3.10 或更高版本**。以下以 Python 3.12 和 PowerShell 为例。克隆或下载项目后，在项目根目录执行命令。
 
-克隆或下载仓库后，在包含 `pyproject.toml` 的目录同步依赖并启动离线仿真。
+### 使用 uv
+
+安装 uv 后，从 `uv.lock` 同步依赖并运行离线仿真。[uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```powershell
 uv sync --locked --python 3.12
@@ -25,11 +31,26 @@ uv run --locked -m landing --simulate --log logs/simulation.csv
 uv run --locked -m landing.replay logs/simulation.csv -o logs/simulation.html
 ```
 
+### 使用 Python 和 pip
+
+确认终端可以运行 `python` 后，创建虚拟环境，从 [`requirements.txt`](requirements.txt) 安装依赖，再启动同样的仿真和回放。
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m landing --simulate --log logs/simulation.csv
+.\.venv\Scripts\python.exe -m landing.replay logs/simulation.csv -o logs/simulation.html
+```
+
+macOS 或 Linux 下用 `python3 -m venv .venv` 创建环境，后续命令用 `.venv/bin/python` 启动。
+
 ## 在 KSP 中运行
+
+如果通过 pip 安装，把以下示例开头的 `uv run --locked` 换成 Windows 下的 `.\.venv\Scripts\python.exe`，或 macOS 和 Linux 下的 `.venv/bin/python`。游戏端 kRPC 配置和飞行参数通用。
 
 ### 准备游戏和火箭
 
-1. 在 KSP 1.12.5 中安装与 Python 客户端匹配的 **kRPC 0.8.x** 游戏插件。项目锁定的客户端版本见 `uv tree --locked`。[kRPC 发布页](https://github.com/krpc/krpc/releases) · [游戏端安装说明](https://krpc.github.io/krpc/0.8.0/getting-started.html)
+1. 在 KSP 1.12.5 中安装与 Python 客户端匹配的 **kRPC 0.8.x** 游戏插件。项目锁定的 Python 客户端版本见 [`requirements.txt`](requirements.txt)。[kRPC 发布页](https://github.com/krpc/krpc/releases) · [游戏端安装说明](https://krpc.github.io/krpc/0.8.0/getting-started.html)
 2. 进入存档并打开 kRPC 窗口，确认 **Protobuf over TCP/IP** 服务在运行。本机连接默认使用 `127.0.0.1:50000`。[kRPC 服务配置](https://krpc.github.io/krpc/0.8.0/getting-started.html#configuration)
 3. 选中准备起飞的火箭，并让它在发射台站稳。首次试验可以使用单级可回收火箭，配备可关停、可重新点火的主发动机、着陆腿和 RCS。
 4. 配置 `--leg-offset-m`。它表示质心到展开后腿端沿箭体轴线的距离，单位是米。下面命令中的 **8.5** 是示例，使用自己的火箭测量值。
@@ -61,6 +82,10 @@ uv run --locked -m landing --leg-offset-m 8.5 --target-height-m 10000 `
 
 `--target-altitude-m` 填目标表面相对海平面的高度。`--leg-offset-m` 单独处理从质心到腿端的距离。测量楼顶时，可从候选点正上方向下调用 `space_center.raycast_distance()`，再把命中点传给 `body.altitude_at_position()` 换算海拔。[kRPC 射线测距](https://krpc.github.io/krpc/0.8.0/python/api/space-center/space-center.html)
 
+![可回收火箭展开着陆腿并停在组装大楼屋顶的平台上](docs/images/landed.jpg)
+
+*KSP 中的组装大楼屋顶定点着陆结果。*
+
 ### 只接管着陆
 
 对已经在空中下降的飞船，加入 `--landing-only`，程序从无动力下降阶段开始。实飞时仍需给出落点和着陆腿偏移。离线时可通过参数指定初始高度和垂直速度。
@@ -72,7 +97,7 @@ uv run --locked -m landing --simulate --landing-only --sim-height-m 500 `
 
 ## 命令行参数
 
-完整帮助可通过 `uv run --locked -m landing --help` 查看。飞行中的时间参数按游戏时间计算。
+完整帮助可通过 `uv run --locked -m landing --help` 查看。Windows 下使用 pip 安装时，运行 `.\.venv\Scripts\python.exe -m landing --help`。飞行中的时间参数按游戏时间计算。
 
 ### 任务与落点
 
@@ -133,6 +158,22 @@ uv run --locked -m landing --simulate --landing-only --sim-height-m 500 `
 
 这套控制以近场弹道试验为主。更高的顶点和更远的目标会消耗更多制动及横向修正余量。达到储备条件时，程序会优先保留末段制动能力，CSV 会记录提前停推或跳过修正的原因。
 
+## 技术路线
+
+0.1.0 是当前版本，后续版本为计划中的里程碑。
+
+| 版本 | 升级目标 | 如何验证 |
+| --- | --- | --- |
+| **0.1.0 · PID 基线** | 当前版本使用垂直速度 PID 和水平位置、速度控制。KSP 试飞从发射台升至约 20 km，并在组装大楼屋顶着陆。 | 用已记录的试飞数据作为落点误差、接地速度和末段下降的对照。 |
+| **0.1.1 · 平滑 PID 着陆** | 在制动余量允许时提前平移修正，缩短低空对准时间，平滑衔接最后下降。调整垂直速度目标，减少着陆时突然收油和重新点火。 | 复飞同一任务，对比对准耗时、垂直速度和油门曲线，同时检查落点精度和接地速度。 |
+| **0.2.0 · 大型一级与横向 LQR** | 设计能够搭载未来二级的更大一级，先在新箭体上重新整定并记录 PID 基线，再用线性二次型调节器（LQR）做末段横向位置和速度反馈，沿用垂直 PID 和现有执行器限幅。 | 使用相同箭体和着陆工况，对比收敛时间、超调和横向推力需求。 |
+| **0.3.0 · 带约束的 MPC** | 用模型预测控制（MPC）在滚动时域内协调横向修正和竖直制动，显式考虑可用推力和指令倾角上限。求解器未能及时给出可用指令时，切回基线控制器。 | 对比接近推力和倾角上限的工况，记录跟踪误差、约束超限、求解时间和回退次数。 |
+| **0.4.0 · G-FOLD 思路的着陆制导** | 以推进剂消耗为优化目标，规划动力下降的参考轨迹，再由反馈控制器跟踪。 | 固定箭体、初始状态和跟踪控制器，对比推进剂消耗和接地表现，观察制导改变带来的影响。 |
+
+**统一试飞条件。** 从 0.2.0 起，使用同一款一级做控制器对比。在可比的初始条件下重复发射台返场和 VAB 楼顶着陆，记录落点误差、接地垂直与水平速度、对准时间、油门变化和推进剂消耗。离线仿真与 KSP 的结果分别对比。
+
+**两级任务里程碑。** 二级入轨可以独立开发和试飞。等二级能稳定达到目标轨道、一级也能重复回收后，再把级间分离、控制权交接和一级返场回收放进同一次 KSP 任务。
+
 ## 飞行数据与回放
 
 ### 游戏内画线
@@ -146,6 +187,10 @@ uv run --locked -m landing --simulate --landing-only --sim-height-m 500 `
 | 橙线 | 从火箭连向无推力预测落点的直线，终点显示在目标平面上方约一米。 |
 
 飞行结束时，接口会清理本次运行创建的线条。
+
+![KSP 组装大楼上方显示速度、指令朝向和预测落点的 kRPC 画线](docs/images/vector.jpg)
+
+*接近组装大楼时显示的 kRPC 实时矢量。*
 
 ### CSV 中的常用字段
 
@@ -171,6 +216,10 @@ uv run --locked -m landing.replay logs/return_to_pad.csv -o logs/return_to_pad.h
 ```
 
 省略 `-o` 时，报告写在 CSV 旁边，并使用同名的 `.html` 扩展名。报告内嵌 Plotly，双击即可用浏览器离线查看。拖动时间滑块，或点击轨迹与曲线上的采样点，可同步查看位置、飞行阶段和制动余量。只有高度的旧日志会以竖直轨迹显示。项目中的 [`landing/replay.html`](landing/replay.html) 是生成报告用的源码模板。
+
+![离线回放展示三维飞行轨迹、垂直速度、推力和制动余量](docs/images/replay.jpg)
+
+*组装大楼试飞回放。时间滑块联动三维轨迹和遥测曲线。*
 
 ## 代码结构
 
@@ -209,7 +258,7 @@ flowchart TD
 
 | 现象 | 检查方法 |
 | --- | --- |
-| kRPC 连接被拒绝或握手失败 | 确认存档已载入、TCP/IP 服务正在监听，核对 `--address` 和 `--rpc-port`。用 `uv tree --locked` 核对 Python 客户端，并确认游戏插件支持同一协议。 |
+| kRPC 连接被拒绝或握手失败 | 确认存档已载入、TCP/IP 服务正在监听，核对 `--address` 和 `--rpc-port`。按 [`requirements.txt`](requirements.txt) 核对 Python 客户端版本，并确认游戏插件支持同一协议。 |
 | 提示无发动机或推力不足 | 核对当前活动飞船、部件标签、下一分级和发动机推重比。 |
 | 日志显示 `landing_fuel_reserve` 或 `skip_correction` | 对照 `main_propellant_mass_kg`、`landing_fuel_budget_kg` 与预测落点。前者常见于上升途中触发燃料储备，后者可能是预测偏差在目标半径内、燃料不足或当前无有效落点预测。 |
 | 着陆时未一直保持全油门 | 对照 `target_up_speed_mps`、`plan_target_vertical_speed_mps` 和 `actuator_throttle`。着陆控制按目标下降速度连续调节油门。 |
@@ -227,8 +276,9 @@ uv run --locked -m unittest discover -s tests -v
 ```powershell
 uv sync --upgrade-package krpc
 uv tree --locked
+uv export --locked --no-emit-project --no-header -o requirements.txt
 ```
 
 游戏端插件通过 kRPC 发布包单独安装。[uv 依赖更新说明](https://docs.astral.sh/uv/concepts/projects/sync/#upgrading-locked-package-versions) · [kRPC 发布页](https://github.com/krpc/krpc/releases)
 
-分发项目时，`landing/`、`tests/`、`pyproject.toml` 和 `uv.lock` 用于复现运行与测试。项目根目录或 `logs/` 下生成的飞行 CSV 和独立回放 HTML 可按需作为试飞示例分享。
+分发项目时，`landing/`、`tests/`、`pyproject.toml`、`uv.lock` 和 `requirements.txt` 用于复现运行与测试。项目根目录或 `logs/` 下生成的飞行 CSV 和独立回放 HTML 可按需作为试飞示例分享。

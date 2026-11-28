@@ -1,16 +1,22 @@
-# KSP Precision Launch and Landing
+# KSP Reusable Rocket GNC — Precision Landing with kRPC
 
 English · [简体中文](README.zh-CN.md) · [Français](README.fr.md)
 
-A Python flight controller for reusable rockets in Kerbal Space Program (KSP), powered by kRPC. It launches from the pad, predicts the trajectory's apex and touchdown point, makes a correction burn when needed, and manages thrust and attitude through descent and touchdown. It can also take over an airborne vessel for landing only.
+A Python guidance, navigation, and control (GNC) system for reusable rockets in Kerbal Space Program (KSP), powered by kRPC. It launches from the pad, predicts the trajectory's apex and touchdown point, makes a correction burn when needed, and manages thrust and attitude through descent and touchdown. It can also take over an airborne vessel for landing only.
 
 The project includes a 3D offline simulator that shares its flight state machine, guidance, and controllers with the KSP interface. Both modes record telemetry to CSV and generate an interactive 3D replay that runs offline in a browser. KSP flights can also display live debug vectors.
 
+![A reusable rocket firing its engine just above the VAB roof in KSP](docs/images/landing.jpg)
+
+*Final approach to the Vehicle Assembly Building (VAB) roof in KSP after a flight that reached about 20 km above the launch pad.*
+
 ## Quick start
 
-The project requires **Python 3.10 or later** and uses uv to install dependencies from `uv.lock`. The examples use Python 3.12 and PowerShell. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
+The project requires **Python 3.10 or later**. The examples use Python 3.12 and PowerShell. Run them from the repository root after cloning or downloading the project.
 
-After cloning or downloading the repository, run these commands from the directory containing `pyproject.toml`.
+### With uv
+
+Install uv, then sync the dependencies from `uv.lock` and run the offline simulation. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```powershell
 uv sync --locked --python 3.12
@@ -25,11 +31,26 @@ Generate the replay with the following command, then open `logs/simulation.html`
 uv run --locked -m landing.replay logs/simulation.csv -o logs/simulation.html
 ```
 
+### With Python and pip
+
+With `python` available on your PATH, create a virtual environment, install the dependencies from [`requirements.txt`](requirements.txt), and run the same simulation and replay.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m landing --simulate --log logs/simulation.csv
+.\.venv\Scripts\python.exe -m landing.replay logs/simulation.csv -o logs/simulation.html
+```
+
+On macOS or Linux, create the environment with `python3 -m venv .venv` and use `.venv/bin/python` for the remaining commands.
+
 ## Run in KSP
+
+If you installed with pip, replace the `uv run --locked` prefix in the examples below with `.\.venv\Scripts\python.exe` on Windows or `.venv/bin/python` on macOS and Linux. Use the same kRPC game setup and flight arguments.
 
 ### Prepare the game and vessel
 
-1. In KSP 1.12.5, install a **kRPC 0.8.x** game plugin compatible with the Python client. Run `uv tree --locked` to check the client version pinned by the project. [kRPC releases](https://github.com/krpc/krpc/releases) · [Server installation](https://krpc.github.io/krpc/0.8.0/getting-started.html)
+1. In KSP 1.12.5, install a **kRPC 0.8.x** game plugin compatible with the Python client. Check the pinned Python client version in [`requirements.txt`](requirements.txt). [kRPC releases](https://github.com/krpc/krpc/releases) · [Server installation](https://krpc.github.io/krpc/0.8.0/getting-started.html)
 2. Load a save and open the kRPC window. Confirm the **Protobuf over TCP/IP** server is running. The default local address is `127.0.0.1:50000`. [kRPC server configuration](https://krpc.github.io/krpc/0.8.0/getting-started.html#configuration)
 3. Select the vessel and let it settle on the launch pad. For an initial test, use a single-stage reusable rocket with a restartable main engine that can shut down, landing legs, and RCS.
 4. Set `--leg-offset-m` to the axial distance from the center of mass to the feet of the deployed landing legs, in meters. The examples use **8.5**. Use the measurement for your own vessel.
@@ -61,6 +82,10 @@ uv run --locked -m landing --leg-offset-m 8.5 --target-height-m 10000 `
 
 Set `--target-altitude-m` to the elevation of the target surface above sea level. `--leg-offset-m` accounts for the distance from the center of mass to the landing feet. To measure a roof, cast down from above a candidate point with `space_center.raycast_distance()`, then pass the hit point to `body.altitude_at_position()` to obtain its elevation. [kRPC raycasting API](https://krpc.github.io/krpc/0.8.0/python/api/space-center/space-center.html)
 
+![The reusable rocket standing on its landing legs on the VAB rooftop helipad](docs/images/landed.jpg)
+
+*Touchdown at the VAB rooftop target in KSP.*
+
 ### Landing-only mode
 
 Add `--landing-only` to take over a vessel that is already descending. The state machine starts in ballistic descent. For a KSP flight, provide the target and leg offset. In the offline simulator, you can set the initial altitude and vertical speed as shown below.
@@ -72,7 +97,7 @@ uv run --locked -m landing --simulate --landing-only --sim-height-m 500 `
 
 ## Command-line options
 
-Run `uv run --locked -m landing --help` for the full command-line help. Flight timing uses in-game time.
+Run `uv run --locked -m landing --help` for the full command-line help. With pip on Windows, run `.\.venv\Scripts\python.exe -m landing --help`. Flight timing uses in-game time.
 
 ### Mission and target
 
@@ -133,6 +158,22 @@ The propellant budget uses the resources reachable by the main engines. kRPC rea
 
 The controller is designed for short-range ballistic flights. Higher apices and more distant targets consume more of the braking and lateral correction budget. When the reserve is reached, the state machine prioritizes braking. The CSV records why the controller cut thrust early or skipped a correction.
 
+## Technical roadmap
+
+Version 0.1.0 is the current implementation. Later versions are planned milestones.
+
+| Version | Scope | How it will be evaluated |
+| --- | --- | --- |
+| **0.1.0 · PID baseline** | The current controller combines vertical velocity PID with horizontal position and velocity control. A KSP test flight reached about 20 km above the launch pad and landed on the VAB roof. | Use the recorded flight as a reference for touchdown error, touchdown speeds, and the final descent. |
+| **0.1.1 · Smoother PID landing** | Start lateral alignment earlier when the braking margin allows it, shorten the low-altitude alignment, and smooth the transition into the final descent. Shape the vertical speed target to reduce abrupt throttle cutoffs and restarts. | Repeat the same flights and compare alignment time, vertical speed, and throttle traces while checking landing accuracy and touchdown speeds. |
+| **0.2.0 · Larger booster and lateral LQR** | Build a larger first stage sized to carry a future upper stage. Retune and record the PID baseline on that booster, then use a linear quadratic regulator (LQR) for terminal lateral position and velocity feedback. Keep the vertical PID and existing actuator limits for this comparison. | Use the same vehicle and landing scenarios to compare settling time, overshoot, and lateral thrust demand. |
+| **0.3.0 · Constrained MPC** | Use model predictive control (MPC) to coordinate lateral correction and vertical braking over a rolling horizon, with explicit limits on available thrust and commanded tilt. Use the baseline controller if the solver cannot return a usable command in time. | Compare landings near the thrust and tilt limits, and record tracking error, constraint violations, solver time, and fallback use. |
+| **0.4.0 · G-FOLD-inspired guidance** | Plan a powered-descent reference trajectory with propellant consumption as an objective. Pass it to a feedback controller for tracking. | Compare propellant use and touchdown results with the same vehicle, initial state, and tracking controller to isolate the change in guidance. |
+
+**Shared flight tests.** From 0.2.0 onward, use the same booster for the controller comparisons. Repeat return-to-pad and VAB rooftop missions from comparable starting conditions. Record landing error, vertical and horizontal touchdown speeds, alignment time, throttle changes, and propellant used. Keep offline simulation and KSP results separate when comparing runs.
+
+**Two-stage milestone.** Develop and test upper-stage orbital insertion independently. Once the upper stage can reach its target orbit consistently and the first stage can recover repeatably, integrate stage separation, the control handoff, and first-stage recovery in one KSP mission.
+
 ## Telemetry and replay
 
 ### In-game vectors
@@ -146,6 +187,10 @@ Enable `--draw-vectors` to draw lines in the KSP flight view. They update about 
 | Orange | Straight line from the rocket to the unpowered impact prediction. The endpoint is drawn about 1 m above the target plane. |
 
 The interface removes the lines it created when the run ends.
+
+![kRPC velocity, commanded direction, and predicted touchdown vectors over the VAB in KSP](docs/images/vector.jpg)
+
+*Live kRPC vectors during the approach to the VAB.*
 
 ### Common CSV fields
 
@@ -171,6 +216,10 @@ uv run --locked -m landing.replay logs/return_to_pad.csv -o logs/return_to_pad.h
 ```
 
 Omit `-o` to write a report next to the CSV with the same base name and an `.html` extension. The file embeds Plotly and opens offline in a browser. Drag the time slider or select a sample on the trajectory or charts to inspect the position, phase, and braking margin together. Older logs that only record altitude display a vertical trajectory. The repository's [`landing/replay.html`](landing/replay.html) is the source template for generated reports.
+
+![Offline flight replay showing the 3D flight path, vertical speed, thrust, and braking margin](docs/images/replay.jpg)
+
+*Replay of the VAB test flight. The time slider links the 3D trajectory to the telemetry plots.*
 
 ## Code structure
 
@@ -209,7 +258,7 @@ flowchart TD
 
 | Symptom | What to check |
 | --- | --- |
-| kRPC connection refused or handshake failed | Load a save, check that the TCP/IP server is listening, and verify `--address` and `--rpc-port`. Use `uv tree --locked` to check the Python client version and make sure the game plugin supports the same protocol. |
+| kRPC connection refused or handshake failed | Load a save, check that the TCP/IP server is listening, and verify `--address` and `--rpc-port`. Check the client version in [`requirements.txt`](requirements.txt) and make sure the game plugin supports the same protocol. |
 | No engines found or insufficient thrust | Check the active vessel, part tags, next stage, and thrust-to-weight ratio. |
 | The log shows `landing_fuel_reserve` or `skip_correction` | Compare `main_propellant_mass_kg` with `landing_fuel_budget_kg` and check the predicted impact. The first reason indicates that ascent reached the reserve. The second can mean the prediction is already within the target radius, the propellant is insufficient, or there is no valid prediction. |
 | Throttle varies during landing | Compare `target_up_speed_mps`, `plan_target_vertical_speed_mps`, and `actuator_throttle`. Landing throttle tracks the target descent speed. |
@@ -227,8 +276,9 @@ To update the Python kRPC client, sync the dependency and check the locked versi
 ```powershell
 uv sync --upgrade-package krpc
 uv tree --locked
+uv export --locked --no-emit-project --no-header -o requirements.txt
 ```
 
 Install the game plugin from the corresponding kRPC release. [uv dependency updates](https://docs.astral.sh/uv/concepts/projects/sync/#upgrading-locked-package-versions) · [kRPC releases](https://github.com/krpc/krpc/releases)
 
-The `landing/` and `tests/` directories, `pyproject.toml`, and `uv.lock` provide the sources and dependencies for reproducing flights and running tests. CSV logs and standalone HTML reports generated in the repository root or in `logs/` can be shared as flight examples.
+The `landing/` and `tests/` directories, `pyproject.toml`, `uv.lock`, and `requirements.txt` provide the sources and dependencies for reproducing flights and running tests. CSV logs and standalone HTML reports generated in the repository root or in `logs/` can be shared as flight examples.
