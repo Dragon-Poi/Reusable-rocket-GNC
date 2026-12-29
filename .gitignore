@@ -1,0 +1,35 @@
+# Python and local environments
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+*.egg-info/
+
+# Local flight logs and generated reports
+/logs/
+/*.csv
+/*.html
+
+# Local production material and paths used by existing editing projects
+/video/
+/docs/KSP-VAB-*
+/docs/video-*
+/docs/outro-*
+/CameraTools-backup-*
+*.mp4
+*.mov
+*.mkv
+*.mp3
+*.wav
+*.srt
+*.zip
+
+# Local settings
+.env
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

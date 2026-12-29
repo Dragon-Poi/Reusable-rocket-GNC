@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import re
 from dataclasses import fields
 from pathlib import Path
 
@@ -24,11 +25,29 @@ NAVIGATION_COLUMNS = (
 )
 
 
+def next_take(directory: Path = Path("logs")) -> Path:
+    """预览下一个编号。实际写入时仍须独占创建，以应对并发启动。"""
+    last = 0
+    if directory.is_dir():
+        for entry in directory.iterdir():
+            match = re.fullmatch(r"take([0-9]+)\.csv", entry.name, re.IGNORECASE)
+            if match:
+                last = max(last, int(match[1]))
+    return directory / f"take{last + 1:02d}.csv"
+
+
 class FlightRecorder:
-    def __init__(self, path: Path):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # 每次运行新建日志。同名 CSV 会被覆盖。
-        self.file = path.open("w", newline="", encoding="utf-8")
+    def __init__(self, path: Path | None = None):
+        while True:
+            self.path = path if path is not None else next_take()
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                self.file = self.path.open("x", newline="", encoding="utf-8")
+                break
+            except FileExistsError:
+                if path is not None:
+                    raise FileExistsError(f"CSV already exists: {path}. Omit --log for automatic numbering.") from None
+                # 另一进程刚抢先创建了该编号，重新扫描后再试。
         # 为制导、推力请求和执行反馈加不同前缀，避免同名字段冲突并区分数据来源。
         names = (["event", "error", *STATE_COLUMNS, "phase", "phase_reason", "phase_changed"]
                  + [f"plan_{f.name}" for f in fields(GuidancePlan)]

@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 from html import escape
-from math import atan2, cos, hypot, isfinite, sin
+from math import atan2, cos, exp, hypot, isfinite, sin
 from pathlib import Path
 from string import Template
 
@@ -36,7 +37,26 @@ PHASE_NAMES = {
     "correction_burn": "落点修正点火",
     "ballistic_descent": "无动力下降",
     "landing_burn": "着陆点火",
+    "alignment": "低空对点",
+    "final_descent": "最后下降",
     "touchdown_shutdown": "触地关机",
+}
+
+# 演示视图按列存储遥测。缺测值保留 null，不能把数据缺失显示成零误差。
+DISPLAY_COLUMNS = {
+    "apex": "plan_predicted_apex_m", "height": "height_m", "goal": "plan_target_height_m",
+    "up": "target_up_speed_mps", "targetSpeed": "plan_target_vertical_speed_mps",
+    "leg": "target_leg_height_m", "east": "target_east_m", "north": "target_north_m",
+    "predEast": "predicted_impact_east_m", "predNorth": "predicted_impact_north_m",
+    "ve": "target_east_speed_mps", "vn": "target_north_speed_mps",
+    "de": "actual_direction_east", "dn": "actual_direction_north", "du": "actual_direction_up",
+    "angle": "attitude_error_deg", "rate": "angular_rate_rps",
+    "throttle": "actuator_throttle", "thrust": "actual_thrust_n", "maxThrust": "max_thrust_n",
+    "fuel": "main_propellant_mass_kg", "stop": "plan_stop_distance_m",
+    "margin": "plan_braking_margin_m", "impact": "plan_predicted_impact_s",
+    "count": "countdown_remaining_s", "contactSpeed": "touchdown_speed_mps",
+    "mass": "mass_kg", "gravity": "gravity_mps2", "fuelBudget": "landing_fuel_budget_kg",
+    "verticalError": "control_velocity_error_mps",
 }
 
 
@@ -114,8 +134,81 @@ def local_trajectory(samples: list[dict[str, str]]) -> tuple[list[tuple[float | 
     return points, True
 
 
-# 先加载报告资源和日志，再组装三维轨迹、遥测面板与浏览器端的交互数据。
-def build_report(source: Path, output: Path) -> None:
+def plan_view_radii(times: list[float], distances: list[float | None]) -> list[float]:
+    """预排俯视镜头的可见半径，单位米。只平滑镜头，保留真实位置的超调。"""
+    # 逆向保留后续轨迹所需的空间，避免越过靶心后镜头又往外拉。
+    radius = 1.25
+    radii = [radius] * len(times)
+    for i in reversed(range(len(times))):
+        radius = max(radius, 1.12 * (distances[i] or 0.0))
+        radii[i] = radius
+    # 两级低通按日志秒数缓入、缓出。拖动、逐帧和使用不同倍速都得到同一画幅。
+    for _ in range(2):
+        for i in range(1, len(times)):
+            keep = exp(-(times[i] - times[i-1]) / 0.75)
+            radii[i] += (radii[i-1] - radii[i]) * keep
+    return [round(r, 6) for r in radii]
+
+
+def presentation_data(samples: list[dict[str, str]], times: list[float]) -> dict:
+    """提取逐帧演示数据。用接地事件与计划状态识别子阶段，不按示例飞行时间猜测。"""
+    data = {key: [finite(row.get(column)) for row in samples]
+            for key, column in DISPLAY_COLUMNS.items()}
+    # UT 相减产生的浮点尾差不能让手动跳到 108.54 秒时还停留在上一帧。
+    data["time"] = [round(t, 6) for t in times]
+    data["phase"] = []
+    data["reason"] = []
+    data["legs"] = []
+    data["alt"] = []
+    data["horizontalTarget"] = []
+    data["correctionForce"] = []
+    distances = []
+    deployed = None
+    origin = None
+    for i, row in enumerate(samples):
+        phase = row.get("phase") or "unknown"
+        # 飞控在同一次着陆点火内对点并恢复下降。只拆分回放阶段，保留原始指令和状态。
+        if phase == "landing_burn":
+            if row.get("plan_status") == "align_above_target":
+                phase = "alignment"
+            elif (i and data["phase"][-1] in ("alignment", "final_descent")) or row.get("phase_reason") in (
+                "landing_alignment_complete", "landing_alignment_reserve", "landing_alignment_timeout"
+            ):
+                phase = "final_descent"
+        data["phase"].append(phase)
+        data["reason"].append(row.get("phase_reason") or "")
+        if row.get("legs_command") in ("True", "False"):
+            deployed = row["legs_command"] == "True"
+        data["legs"].append(deployed)
+        if data["up"][i] is None:
+            data["up"][i] = finite(row.get("vertical_speed_mps"))
+        position = [finite(row.get(k)) for k in POSITION_COLUMNS]
+        radius = hypot(*position) if None not in position else None
+        if i == 0:
+            origin = radius
+        data["alt"].append(round(radius - origin, 4) if radius and origin else None)
+        east, north, h = data["east"][i], data["north"][i], data["leg"][i]
+        distance = hypot(east, north) if east is not None and north is not None else None
+        distances.append(distance)
+        # 旧 CSV 没有目标横速。按 calculate_landing 的位置外环和限速恢复模长。
+        # 高空修正按预测偏差请求推力，不能把制导的占位零值当作速度目标。
+        target = None
+        if row.get("phase") == "landing_burn" and distance is not None and h is not None:
+            target = min(0.25 * distance, min(22.0, max(1.0, 0.15 * h)))
+        data["horizontalTarget"].append(target)
+        # 修正推力取自控制器三轴需求。不能用限幅后的油门或实测推力代替。
+        force = None
+        if phase == "correction_burn":
+            components = [finite(row.get(f"control_{axis}_thrust_n")) for axis in ("east", "north", "vertical")]
+            if None not in components:
+                force = hypot(*components)
+        data["correctionForce"].append(force)
+    data["viewRadius"] = plan_view_radii(times, distances)
+    return data
+
+
+def build_report(source: Path, output: Path, *, target_name: str = "目标点",
+                 landing_radius_m: float = 15.0, analysis: bool = False) -> None:
     # 只在实际生成报告时导入 Plotly，读取或投影日志的函数可以独立使用。
     from plotly import graph_objects as go
     from plotly.subplots import make_subplots
@@ -124,22 +217,34 @@ def build_report(source: Path, output: Path) -> None:
     if source.resolve() == output.resolve() or (output.exists() and source.samefile(output)):
         raise ValueError("请为 HTML 报告指定与输入 CSV 不同的路径")
     template_path = Path(__file__).with_name("replay.html")
-    if output.resolve() == template_path.resolve() or (
-        output.exists() and template_path.exists() and template_path.samefile(output)
-    ):
-        raise ValueError("输出路径指向回放模板，请使用其他文件名，例如 flight_replay.html")
+    picker = template_path.with_name("replay_csv.js")
+    exporter = template_path.with_name("replay_export.js")
+    media = template_path.parent / "vendor" / "mediabunny.min.js"
+    for asset in (template_path, template_path.with_suffix(".css"), template_path.with_suffix(".js"),
+                  picker, exporter, media, media.with_name("mediabunny.LICENSE")):
+        if output.resolve() == asset.resolve() or (output.exists() and asset.samefile(output)):
+            raise ValueError("输出路径指向回放模板，请使用其他文件名，例如 flight_replay.html")
+    if output.suffix.lower() == ".csv":
+        raise ValueError("请勿用 HTML 报告覆盖 CSV 文件")
+    if not isfinite(landing_radius_m) or landing_radius_m <= 0:
+        raise ValueError("目标圈半径必须是有限正数")
     template = Template(template_path.read_text(encoding="utf-8"))
     samples, times, errors = read_log(source)
+    if any(b < a for a, b in zip(times, times[1:])):
+        raise ValueError("飞行日志的采样时间倒退，请检查是否合并了多次试飞")
+    data = presentation_data(samples, times)
+    data.update(target=target_name, radius=landing_radius_m, analysis=analysis,
+                labels=PHASE_NAMES, interrupted=bool(errors))
     points, has_position = local_trajectory(samples)
     x, y, z = map(list, zip(*points))
     # 滑块初始指向第一个能画出来的轨迹点。
     first = next((index for index, altitude in enumerate(z) if altitude is not None), 0)
     # 字段顺序对应 replay.html 中滑块读取的 customdata。
     sample_info = [
-        [time, PHASE_NAMES.get(row.get("phase"), "未知阶段"),
+        [time, PHASE_NAMES.get(phase, "未知阶段"),
          escape(row.get("phase_reason") or ""), escape(row.get("plan_status") or ""),
          margin_label(row)]
-        for time, row in zip(times, samples)
+        for time, row, phase in zip(times, samples, data["phase"])
     ]
     trajectory = go.Figure([
         go.Scatter3d(
@@ -177,8 +282,8 @@ def build_report(source: Path, output: Path) -> None:
     # 三幅遥测图共享时间轴。第一条竖线跟随滑块，之后的虚线标记阶段切换。
     report.add_shape(type="line", xref="x3", yref="paper", x0=times[first], x1=times[first],
                      y0=0, y1=1, line=dict(color="#b94c21", width=2))
-    for time, row in zip(times, samples):
-        if row.get("phase_changed") == "True":
+    for i, (time, row) in enumerate(zip(times, samples)):
+        if row.get("phase_changed") == "True" or (i and data["phase"][i] != data["phase"][i-1]):
             report.add_shape(type="line", xref="x3", yref="paper", x0=time, x1=time,
                              y0=0, y1=1, layer="below",
                              line=dict(color="#82918e", width=1, dash="dot"))
@@ -200,6 +305,15 @@ def build_report(source: Path, output: Path) -> None:
     # 第一幅图嵌入 Plotly.js，第二幅图复用它，让同一份 HTML 能离线打开。
     output.write_text(template.substitute(
         name=escape(source.name), note=note, first=first, last=len(samples) - 1,
+        style=template_path.with_suffix(".css").read_text(encoding="utf-8"),
+        player=template_path.with_suffix(".js").read_text(encoding="utf-8"),
+        media=media.read_text(encoding="utf-8"),
+        exporter=exporter.read_text(encoding="utf-8"),
+        picker=picker.read_text(encoding="utf-8"),
+        schema=json.dumps(dict(columns=DISPLAY_COLUMNS, position=POSITION_COLUMNS,
+                               series=[(key, scale) for _, panel in PANELS for key, _, _, _, scale in panel])),
+        # 阻止来自日志或命令行的文本提前闭合 script 标签。
+        data=json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).replace("<", "\\u003c"),
         errors="".join(f'<p class="error">{escape(error)}</p>' for error in errors),
         trajectory=trajectory.to_html(full_html=False, div_id="trajectory", config=config),
         telemetry=report.to_html(full_html=False, div_id="telemetry", config=config,
@@ -221,11 +335,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="从飞行 CSV 生成可离线打开的 HTML 回放")
     parser.add_argument("csv", type=Path, help="飞行日志 CSV 文件")
     parser.add_argument("-o", "--output", type=Path, help="输出路径，默认与日志同名，扩展名为 .html")
+    parser.add_argument("--target-name", default="目标点", help="演示中显示的落点名称")
+    parser.add_argument("--landing-radius-m", type=float, default=15.0, help="与飞行时一致的目标圈半径")
+    parser.add_argument("--analysis", action="store_true", help="打开报告时先显示工程分析")
     args = parser.parse_args()
     # 省略输出参数时，报告放在输入 CSV 旁边，只替换扩展名。
     output = args.output or args.csv.with_suffix(".html")
     try:
-        build_report(args.csv, output)
+        build_report(args.csv, output, target_name=args.target_name,
+                     landing_radius_m=args.landing_radius_m, analysis=args.analysis)
     # 缺少 Plotly 时给出安装提示。其他模块导入问题保留原异常栈。
     except ModuleNotFoundError as exc:
         if exc.name != "plotly":

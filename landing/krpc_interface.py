@@ -4,11 +4,14 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from math import ceil, cos, degrees, isfinite, radians, sqrt
 from sys import stderr
+from threading import Event, Thread
 from time import monotonic
 from typing import Any
 
 from .model import VehicleModel, add, limit, scale
 from .types import ActuatorCommand, FlightState, GuidancePlan, NavigationSample, Vector
+
+VECTOR_PERIOD_S = 1.0 / 60
 
 
 # 将连接、遥测与指令下发失败统一报告给运行器。调用处可查看异常链定位 kRPC 的原始错误。
@@ -82,7 +85,9 @@ class KrpcInterface:
         self.last_rcs_command: bool | None = None
         self.original_rcs: bool | None = None
         self._vector_lines: dict[str, Any] = {}
-        self._next_vector_update = 0.0
+        self._vector_thread: Thread | None = None
+        self._vector_stop = Event()
+        self._vector_targets: tuple[Vector | None, Vector | None] = (None, None)
         self._drawing_failed = False
 
     @classmethod
@@ -246,7 +251,7 @@ class KrpcInterface:
             # 用户输入的是海拔。创建落点参考系时将它转为相对地形的高度，允许在地形上方设置目标平面。
             target_altitude = terrain_m if altitude_m is None else altitude_m
             target_frame = self.body.surface_reference_frame(latitude, longitude, target_altitude - terrain_m)
-            self._remove_vector_lines()
+            self._stop_vector_drawing()
             self.target_frame = target_frame
             self.target_flight = self.vessel.flight(self.target_frame)
             engine_isp = [float(e.kerbin_sea_level_specific_impulse) for e in self.engines]
@@ -354,24 +359,57 @@ class KrpcInterface:
 
     def draw_vectors(self, navigation: NavigationSample, impact_position: Vector | None,
                      target_direction: Vector | None) -> None:
-        now = monotonic()
-        if self.target_frame is None or self._drawing_failed or now < self._next_vector_update:
+        if self.target_frame is None or self._drawing_failed:
             return
-        # 绘图约每秒刷新五次，控制循环仍按自己的采样频率运行。
-        self._next_vector_update = now + 0.2
-        origin = navigation.position
-        velocity_tip = add(origin, limit(navigation.velocity, 250.0))
+        # 整组替换同一帧的预测和指令。画线只取最新值，避免积压过期的控制帧。
+        self._vector_targets = (impact_position, target_direction)
+        if self._vector_thread is None:
+            self._vector_stop.clear()
+            worker = Thread(target=self._vector_loop, args=(navigation,), name="kRPC-vectors", daemon=True)
+            try:
+                worker.start()
+                self._vector_thread = worker
+            except RuntimeError as exc:
+                self._disable_drawing(exc)
+
+    def _vector_loop(self, first: NavigationSample) -> None:
+        # 单独按墙钟调度显示。首帧使用现有遥测，之后只为画线读取位置和速度。
+        origin, velocity = first.position, first.velocity
+        deadline = monotonic()
+        try:
+            while not self._vector_stop.is_set():
+                self._draw_vector_frame(origin, velocity, *self._vector_targets)
+                # 扣除 RPC 用时，慢帧不补画。
+                now = monotonic()
+                deadline = max(deadline + VECTOR_PERIOD_S, now)
+                if self._vector_stop.wait(deadline - now):
+                    break
+                origin = tuple(reversed(self.vessel.position(self.target_frame)))
+                velocity = tuple(reversed(self.vessel.velocity(self.target_frame)))
+        except Exception as exc:
+            self._disable_drawing(exc)
+
+    def _disable_drawing(self, exc: Exception) -> None:
+        self._drawing_failed = True
+        self._remove_vector_lines()
+        print(f"kRPC 画线已关闭，飞行控制继续运行。原因是 {exc}", file=stderr)
+
+    def _stop_vector_drawing(self) -> None:
+        if self._vector_thread is not None:
+            self._vector_stop.set()
+            self._vector_thread.join()
+            self._vector_thread = None
+        self._remove_vector_lines()
+
+    def _draw_vector_frame(self, origin: Vector, velocity: Vector, impact_position: Vector | None,
+                           target_direction: Vector | None) -> None:
+        velocity_tip = add(origin, limit(velocity, 250.0))
         direction_tip = add(origin, scale(target_direction, 50.0)) if target_direction is not None else None
         # 预测点的竖直分量是触地时的质心高度。画线落在目标平面上方一米，便于观察。
         impact_tip = (*impact_position[:2], 1.0) if impact_position is not None else None
-        try:
-            self._set_vector_line("velocity", origin, velocity_tip if velocity_tip != origin else None, (0.2, 1.0, 0.3))
-            self._set_vector_line("direction", origin, direction_tip, (0.1, 0.65, 1.0))
-            self._set_vector_line("impact", origin, impact_tip, (1.0, 0.55, 0.1))
-        except Exception as exc:
-            self._drawing_failed = True
-            self._remove_vector_lines()
-            print(f"kRPC 画线已关闭，飞行控制继续运行。原因是 {exc}", file=stderr)
+        self._set_vector_line("velocity", origin, velocity_tip if velocity_tip != origin else None, (0.2, 1.0, 0.3))
+        self._set_vector_line("direction", origin, direction_tip, (0.1, 0.65, 1.0))
+        self._set_vector_line("impact", origin, impact_tip, (1.0, 0.55, 0.1))
 
     def _set_vector_line(self, name: str, start: Vector, end: Vector | None, color: Vector) -> None:
         line = self._vector_lines.get(name)
@@ -386,7 +424,7 @@ class KrpcInterface:
             line = self.connection.drawing.add_line(start_rpc, end_rpc, self.target_frame)
             self._vector_lines[name] = line
             line.color = color
-            line.thickness = 0.8
+            line.thickness = 0.15
         else:
             line.start = start_rpc
             line.end = end_rpc
@@ -416,7 +454,7 @@ class KrpcInterface:
 
     # 清理本次画线并恢复脚本接管前的 RCS 设置，然后释放连接。连接丢失时允许清理返回。
     def close(self) -> None:
-        self._remove_vector_lines()
+        self._stop_vector_drawing()
         if self.original_rcs is not None:
             try:
                 self.vessel.control.rcs = self.original_rcs

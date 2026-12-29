@@ -1,4 +1,4 @@
-# GNC pour fusées réutilisables dans KSP — Atterrissage de précision avec kRPC
+# GNC pour fusées réutilisables dans KSP — Atterrissage de précision avec kRPC · v0.2.1
 
 [English](README.md) · [简体中文](README.zh-CN.md) · Français
 
@@ -10,6 +10,19 @@ Le projet inclut un simulateur 3D hors ligne qui partage la machine à états, l
 
 *Approche finale du toit du bâtiment d’assemblage des véhicules (VAB) dans KSP, après un vol qui a atteint environ 20 km au-dessus du pas de tir.*
 
+## Nouveautés de la v0.2.1
+
+La fusée corrige le point de chute prévu en altitude, puis utilise sa position et sa vitesse horizontales pour s’aligner sur le toit. En sortie d’alignement, la v0.2.1 reprend la consigne de vitesse verticale et l’accélération anticipée du cycle précédent pour éviter une coupure brusque des gaz.
+
+Trois vols dans KSP ont donné des écarts horizontaux de **0,479 m, 0,524 m et 0,537 m**. Pour ces trois vols, les gaz sont restés ouverts entre la fin de l’alignement et le contact. Ces mesures dépendent du véhicule et de la sauvegarde. La simulation hors ligne part de conditions différentes.
+
+## Organisation du projet
+
+- `landing/` — Pilotage, simulateur, générateur de relecture et ressources web
+- `tests/` — Tests unitaires et test facultatif d’export dans le navigateur
+- `docs/images/` — Illustrations du README
+- `logs/` — Journaux CSV et relectures HTML créés en local et ignorés par Git
+
 ## Démarrage rapide
 
 Le projet nécessite **Python 3.10 ou supérieur**. Les exemples utilisent Python 3.12 et PowerShell. Après avoir cloné ou téléchargé le projet, exécutez les commandes à la racine du dépôt.
@@ -20,15 +33,15 @@ Installez uv, puis synchronisez les dépendances de `uv.lock` et lancez la simul
 
 ```powershell
 uv sync --locked --python 3.12
-uv run --locked -m landing --simulate --log logs/simulation.csv
+uv run --locked -m landing --simulate
 ```
 
-Par défaut, la simulation démarre au sol, vise une apogée de **20 000 m** au-dessus du point de départ et cible un point situé à **250 m à l’est** et **100 m au nord**. Le terminal affiche l’apogée atteinte, les vitesses au contact, l’inclinaison et l’écart horizontal au point visé. Lors d’un essai, la fusée a atteint environ **20 003 m**, s’est posée à **0,32 m** de la cible et a touché le sol à une vitesse verticale de **1,59 m/s**.
+Par défaut, la simulation démarre au sol, vise une apogée de **20 000 m** au-dessus du point de départ et cible un point situé à **250 m à l’est** et **100 m au nord**. Le terminal affiche l’apogée atteinte, les vitesses au contact, l’inclinaison et l’écart horizontal au point visé. Lors d’un essai, la fusée a atteint environ **20 003 m**, s’est posée à **1,27 m** de la cible et a touché le sol à une vitesse verticale de **1,33 m/s**.
 
-Générez la relecture avec la commande suivante, puis ouvrez `logs/simulation.html` dans un navigateur.
+Le premier lancement crée `logs/take01.csv`. Le numéro augmente à chaque nouvel essai. Utilisez le chemin affiché dans le terminal pour la commande de relecture, puis ouvrez le fichier HTML obtenu dans un navigateur.
 
 ```powershell
-uv run --locked -m landing.replay logs/simulation.csv -o logs/simulation.html
+uv run --locked -m landing.replay logs/take01.csv
 ```
 
 ### Avec Python et pip
@@ -38,8 +51,8 @@ Lorsque la commande `python` est disponible dans votre terminal, créez un envir
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m landing --simulate --log logs/simulation.csv
-.\.venv\Scripts\python.exe -m landing.replay logs/simulation.csv -o logs/simulation.html
+.\.venv\Scripts\python.exe -m landing --simulate
+.\.venv\Scripts\python.exe -m landing.replay logs/take01.csv
 ```
 
 Sous macOS ou Linux, créez l’environnement avec `python3 -m venv .venv` et utilisez `.venv/bin/python` pour les commandes suivantes.
@@ -75,9 +88,9 @@ Les coordonnées sont exprimées en degrés décimaux. Le nord et l’est sont p
 L’exemple utilise un point mesuré sur le toit du bâtiment d’assemblage des véhicules (VAB) au Centre spatial Kerbal. Vérifiez la position et l’altitude de la plateforme dans votre sauvegarde, car le niveau du bâtiment et les mods de terrain peuvent modifier la surface de collision.
 
 ```powershell
-uv run --locked -m landing --leg-offset-m 8.5 --target-height-m 10000 `
+uv run --locked -m landing --leg-offset-m 8.5 --target-height-m 20000 `
   --target-latitude -0.096706 --target-longitude -74.618806 --target-altitude-m 175.5 `
-  --draw-vectors --log logs/vab_roof.csv
+  --draw-vectors --log logs/vab.csv
 ```
 
 `--target-altitude-m` correspond à l’altitude de la surface visée au-dessus du niveau de la mer. `--leg-offset-m` tient compte de la distance entre le centre de masse et les pieds. Pour mesurer un toit, lancez un rayon vertical depuis un point situé au-dessus de la cible avec `space_center.raycast_distance()`, puis transmettez le point d’intersection à `body.altitude_at_position()` pour obtenir son altitude. [API de lancer de rayons de kRPC](https://krpc.github.io/krpc/0.8.0/python/api/space-center/space-center.html)
@@ -122,7 +135,7 @@ Exécutez `uv run --locked -m landing --help` pour afficher l’aide complète. 
 | `--stage-auto-separate` | `on` | Autorise le déclenchement de l’étape suivante pour allumer les moteurs au décollage. Avec `off`, utilise les moteurs déjà activés ou directement rallumables. |
 | `--draw-vectors` | Désactivée | Affiche la vitesse, l’orientation commandée et le point de chute prévu dans KSP. |
 | `--record-trajectory`, `--no-record-trajectory` | Activée | Active ou désactive l’enregistrement dans le CSV de la position du centre de masse dans le repère solidaire de l’astre. |
-| `--log` | `landing_flight.csv` | Chemin de sortie du CSV. Une nouvelle exécution écrase un fichier existant au même emplacement. |
+| `--log` | À partir de `logs/take01.csv` | Les vols et les simulations prennent le numéro suivant le plus élevé dans `logs`. Un chemin explicite doit être inédit. Dans le lecteur hors ligne, « 选择 CSV » permet de choisir plusieurs journaux et de passer de l’un à l’autre. |
 
 ### Simulation hors ligne
 
@@ -154,23 +167,27 @@ Le guidage intègre la trajectoire sans poussée dans un repère non tournant, c
 
 Pendant l’atterrissage, le module de commande donne la priorité au freinage vertical. La poussée restante, la hauteur au-dessus du plan cible et la pression dynamique limitent la poussée latérale. À basse altitude, si la fusée se trouve hors du rayon cible et dispose d’assez de poussée, d’ergols et de temps, la phase `landing_burn` vise une hauteur d’alignement d’environ **80 m**. Le programme dispose d’au plus **35 secondes** pour réduire l’écart latéral avant de reprendre la descente.
 
+La boucle de position commande une vitesse vers la cible de `min(0,25 × d, v_max)` m/s. Pour une distance horizontale `d` et une hauteur des pieds `h` en mètres, `v_max = min(22, max(1, 0,15 × h))`. Une boucle PI suit cette vitesse. Avec le rayon par défaut, l’alignement est acquis à **4 m** ou moins et à une vitesse horizontale de **1,5 m/s** ou moins. Un délai dépassé ou une réserve insuffisante peuvent aussi y mettre fin.
+
+En sortie d’alignement, le guidage limite l’accélération demandée vers le bas à la plus petite des valeurs **2,5 m/s²** et **30 % de la gravité locale**. La consigne et le terme anticipé rejoignent progressivement le profil de freinage. Le freinage garde la priorité si la marge est épuisée et que la vitesse de descente atteint ou dépasse celle du profil.
+
 Le budget d’ergols repose sur les ressources accessibles aux moteurs principaux. kRPC lit les quantités disponibles. L’ergol qui s’épuisera en premier au rapport de mélange du moteur détermine la quantité utilisable. Avec plusieurs moteurs, le budget retient la valeur maximale mesurée pour un seul moteur afin d’éviter de compter plusieurs fois les réservoirs communs. Cette estimation est prudente pour les moteurs alimentés par des réservoirs indépendants.
 
 Le contrôleur est conçu pour les vols balistiques à courte distance. Une apogée plus haute ou une cible plus éloignée exige davantage de marge pour freiner et corriger la trajectoire latérale. Lorsque la réserve est atteinte, la machine à états privilégie le freinage. Le CSV indique pourquoi le programme a coupé la poussée de montée avant l’apogée visée ou a sauté une correction.
 
 ## Feuille de route technique
 
-La version 0.1.0 correspond à l’implémentation actuelle. Les versions suivantes sont des étapes prévues.
+Les versions v0.2.0 et v0.2.1 utilisent un PID. Les autres contrôleurs sont à l’étude.
 
 | Version | Objectif | Validation |
 | --- | --- | --- |
-| **0.1.0 · Référence PID** | Le contrôleur actuel associe un PID de vitesse verticale à une commande de position et de vitesse horizontales. Un essai dans KSP a atteint environ 20 km au-dessus du pas de tir et s’est terminé sur le toit du VAB. | Utiliser le vol enregistré comme référence pour l’écart à la cible, les vitesses au contact et la descente finale. |
-| **0.1.1 · Atterrissage avec PID plus progressif** | Commencer le recentrage latéral plus tôt lorsque la marge de freinage le permet, raccourcir l’alignement à basse altitude et adoucir la transition vers la descente finale. Faire évoluer la consigne de vitesse verticale pour limiter les coupures brusques et les rallumages. | Répéter les mêmes vols et comparer la durée d’alignement, la vitesse verticale et la commande de poussée, tout en vérifiant la précision et les vitesses au contact. |
-| **0.2.0 · Premier étage plus grand et LQR latéral** | Concevoir un premier étage capable d’emporter un futur étage supérieur. Régler et évaluer le PID sur ce véhicule, puis utiliser un régulateur linéaire quadratique (LQR) pour la position et la vitesse latérales en approche finale. Conserver le PID vertical et les limites des actionneurs pour la comparaison. | Comparer le temps de stabilisation, le dépassement et la poussée latérale demandée, sur le même véhicule et dans les mêmes scénarios. |
-| **0.3.0 · MPC avec contraintes** | Utiliser une commande prédictive par modèle (MPC) pour coordonner la correction latérale et le freinage vertical sur un horizon glissant, avec des limites explicites de poussée disponible et d’inclinaison commandée. Revenir au contrôleur de référence si le solveur ne produit pas de commande utilisable à temps. | Tester les cas proches des limites et relever l’erreur de suivi, les violations de contraintes, le temps de calcul et les recours au contrôleur de repli. |
-| **0.4.0 · Guidage inspiré de G-FOLD** | Planifier une trajectoire de référence pour la descente propulsée en cherchant à réduire la consommation d’ergols, puis la suivre avec une commande en boucle fermée. | Comparer la consommation et les résultats à l’atterrissage avec le même véhicule, le même état initial et la même commande de suivi. |
+| **v0.2.0 · Atterrissage de précision** | Associer au PID vertical une correction du point de chute et une commande horizontale. | Atterrir sur le toit du VAB et enregistrer l’alignement et la descente finale. |
+| **v0.2.1 · Approche progressive (actuelle)** | Assurer la continuité de la vitesse verticale, limiter l’accélération vers le bas et lisser le terme anticipé. | Comparer la durée des coupures de gaz, les vitesses au contact et l’écart à la cible. |
+| **Prévu · Premier étage plus grand et LQR latéral** | Concevoir un premier étage capable d’emporter un futur étage supérieur. Régler et évaluer le PID sur ce véhicule, puis utiliser un régulateur linéaire quadratique (LQR) pour la position et la vitesse latérales en approche finale. Conserver le PID vertical et les limites des actionneurs pour la comparaison. | Comparer le temps de stabilisation, le dépassement et la poussée latérale demandée, sur le même véhicule et dans les mêmes scénarios. |
+| **Prévu · MPC avec contraintes** | Utiliser une commande prédictive par modèle (MPC) pour coordonner la correction latérale et le freinage vertical sur un horizon glissant, avec des limites explicites de poussée disponible et d’inclinaison commandée. Revenir au contrôleur de référence si le solveur ne produit pas de commande utilisable à temps. | Tester les cas proches des limites et relever l’erreur de suivi, les violations de contraintes, le temps de calcul et les recours au contrôleur de repli. |
+| **Prévu · Guidage inspiré de G-FOLD** | Planifier une trajectoire de référence pour la descente propulsée en cherchant à réduire la consommation d’ergols, puis la suivre avec une commande en boucle fermée. | Comparer la consommation et les résultats à l’atterrissage avec le même véhicule, le même état initial et la même commande de suivi. |
 
-**Essais communs.** À partir de la version 0.2.0, utiliser le même premier étage pour comparer les contrôleurs. Répéter les retours au pas de tir et les atterrissages sur le VAB à partir de conditions comparables. Relever l’écart à la cible, les vitesses verticale et horizontale au contact, la durée d’alignement, les variations de commande de poussée et la consommation d’ergols. Comparer séparément les résultats de la simulation hors ligne et de KSP.
+**Essais communs.** Dès les essais du nouvel étage, utiliser le même premier étage pour comparer les contrôleurs. Répéter les retours au pas de tir et les atterrissages sur le VAB à partir de conditions comparables. Relever l’écart à la cible, les vitesses verticale et horizontale au contact, la durée d’alignement, les variations de commande de poussée et la consommation d’ergols. Comparer séparément les résultats de la simulation hors ligne et de KSP.
 
 **Mission à deux étages.** Développer et tester séparément la mise en orbite de l’étage supérieur. Lorsque celui-ci peut atteindre l’orbite cible de façon répétable et que la récupération du premier étage est reproductible, réunir la séparation, le transfert de commande et la récupération du premier étage dans une même mission KSP.
 
@@ -178,7 +195,7 @@ La version 0.1.0 correspond à l’implémentation actuelle. Les versions suivan
 
 ### Vecteurs dans le jeu
 
-Ajoutez `--draw-vectors` pour afficher des lignes dans la vue de vol de KSP. Elles s’actualisent environ cinq fois par seconde.
+Avec `--draw-vectors`, la position et la vitesse sont actualisées à une fréquence cible de 60 Hz. La boucle de pilotage à 20 Hz fournit la direction et le point de chute. Le débit réel dépend de KSP et de kRPC.
 
 | Couleur | Signification |
 | --- | --- |
@@ -216,6 +233,8 @@ uv run --locked -m landing.replay logs/return_to_pad.csv -o logs/return_to_pad.h
 ```
 
 Sans `-o`, le rapport est écrit à côté du CSV, avec le même nom de base et l’extension `.html`. Le fichier intègre Plotly et s’ouvre hors ligne dans un navigateur. Déplacez le curseur temporel ou sélectionnez une mesure sur la trajectoire ou les courbes pour examiner ensemble la position, la phase de vol et la marge de freinage. Les anciens journaux ne contenant que l’altitude s’affichent sous forme de trajectoire verticale. Le fichier [`landing/replay.html`](landing/replay.html) est le modèle utilisé pour générer les rapports.
+
+La présentation s’ouvre par défaut. Ajoutez `--analysis` pour ouvrir directement les courbes et la trajectoire 3D. Le bouton « 选择 CSV » charge plusieurs vols locaux. Le lecteur permet également de synchroniser une vidéo locale avec le journal et d’exporter le montage en MP4 dans un navigateur compatible.
 
 ![Relecture hors ligne avec trajectoire 3D, vitesse verticale, poussée et marge de freinage](docs/images/replay.jpg)
 
@@ -271,6 +290,12 @@ flowchart TD
 uv run --locked -m unittest discover -s tests -v
 ```
 
+Le test facultatif d’export MP4 nécessite Chrome et génère son propre journal et sa propre vidéo.
+
+```powershell
+uv run --locked --with playwright --with imageio-ffmpeg tests/replay_export_smoke.py
+```
+
 Pour mettre à jour le client Python de kRPC, synchronisez la dépendance et vérifiez la version verrouillée.
 
 ```powershell
@@ -281,4 +306,4 @@ uv export --locked --no-emit-project --no-header -o requirements.txt
 
 Installez le module de jeu à partir de la version correspondante de kRPC. [Mise à jour des dépendances avec uv](https://docs.astral.sh/uv/concepts/projects/sync/#upgrading-locked-package-versions) · [Versions de kRPC](https://github.com/krpc/krpc/releases)
 
-Les répertoires `landing/` et `tests/`, ainsi que `pyproject.toml`, `uv.lock` et `requirements.txt`, fournissent le code source et les dépendances nécessaires pour reproduire les vols et exécuter les tests. Les journaux CSV et les rapports HTML générés à la racine du dépôt ou dans `logs/` peuvent être partagés comme exemples de vol.
+Lancez les commandes à la racine du dépôt pour regrouper les journaux et les relectures dans `logs/`. Conservez dans `landing/` les modèles, scripts, styles et dépendances de `vendor/` avec leurs licences.

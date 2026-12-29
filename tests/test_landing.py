@@ -220,6 +220,57 @@ class LandingSimulationTests(unittest.TestCase):
         alignment = [row for row in rows if row["plan_status"] == "align_above_target"]
         self.assertTrue(alignment)
         self.assertGreater(min(float(row["target_leg_height_m"]) for row in alignment), 20.0)
+        # 此工况在接近悬停时完成对点。接地前仍应持续有推力。
+        end = reasons.index("landing_alignment_complete")
+        self.assertTrue(all(float(row["actuator_throttle"]) > 0.0 for row in rows[end:-1]))
+
+    def test_alignment_to_descent_keeps_thrust_until_contact(self):
+        # VAB 回放进入对点时的近似状态。在约 96 m 处仍以约 9 m/s 下降时完成对点。
+        adapter = SimulatedInterface(-25.53, -7.44, max_thrust_n=171_118.0, fuel_kg=2159.0,
+                                     dry_mass_kg=4663.0, height_m=346.55, vertical_speed_mps=-86.82)
+        adapter.velocity = (-4.77, -0.76, -86.82)
+        adapter.specific_impulse_s = 260.0
+        adapter.drag_area_m2 = 4.0
+        with tempfile.TemporaryDirectory() as directory:
+            result, rows = fly(adapter, Path(directory) / "vab.csv", None)
+        end = next(i for i, row in enumerate(rows) if row["phase_reason"] == "landing_alignment_complete")
+        self.assertGreater(float(rows[end]["target_leg_height_m"]), 90.0)
+        self.assertLess(float(rows[end - 1]["plan_target_vertical_speed_mps"]), -8.0)
+        descent = rows[end:-1]
+        for previous, current in zip(rows[end - 1:], descent):
+            change = float(current["plan_target_vertical_speed_mps"]) - float(previous["plan_target_vertical_speed_mps"])
+            self.assertGreaterEqual(change, -2.5 * float(current["dt_s"]) - 1e-9)
+            self.assertLess(abs(float(current["actuator_throttle"]) - float(previous["actuator_throttle"])), 0.08)
+            self.assertGreater(float(current["actuator_throttle"]), 0.0)
+            self.assertGreater(float(current["actual_thrust_n"]), 0.0)
+        self.assertLess(max(-float(r["vertical_speed_mps"]) for r in descent), 20.0)
+        self.assertLess(result.miss_m, 1.0)
+        self.assertTrue(result.soft_landing)
+        self.assertEqual(rows[-1]["phase"], Phase.TOUCHDOWN_SHUTDOWN.value)
+        self.assertEqual(float(rows[-1]["actuator_throttle"]), 0.0)
+
+    def test_descent_uses_game_time_and_yields_to_braking(self):
+        # 从悬停退出对点，首步跨过加速度变化段，随后改用较短的游戏步长。
+        adapter = SimulatedInterface(0.0, 0.0, height_m=80.0)
+        state = adapter.read_state()
+        guidance = VerticalGuidance(adapter.model)
+        phase = Phase.LANDING_BURN
+        prediction = guidance.predict(state, state.navigation, phase)
+        guidance.plan(state, phase, prediction, None, alignment_height_m=80.0)
+        for dt in (0.25, 0.02, 0.08):
+            state = replace(state, ut_s=state.ut_s + dt, dt_s=dt)
+            plan = guidance.plan(state, phase, prediction, None)
+            self.assertAlmostEqual(plan.feedforward_accel_mps2, -2.5)
+            self.assertAlmostEqual(plan.target_vertical_speed_mps, -2.5 * (state.ut_s - 0.5 * 2.5 / 16.0))
+
+        # 突然只剩很小的制动空间时，恢复下降不得削弱原制动指令。
+        state = replace(state, vertical_speed_mps=-12.0)
+        urgent = replace(prediction, target_leg_height_m=2.0, stop_distance_m=8.0)
+        normal = VerticalGuidance(adapter.model).plan(state, phase, urgent, None)
+        self.assertEqual(guidance.plan(state, phase, urgent, None), normal)
+        self.assertGreater(normal.feedforward_accel_mps2, 0.0)
+        self.assertEqual(guidance.plan(state, phase, prediction, None),
+                         VerticalGuidance(adapter.model).plan(state, phase, prediction, None))
 
     # 保持相同的向东推力请求，只改动压，检查指令方向收近竖直并报告横向限幅。
     def test_landing_tilt_reduces_at_high_dynamic_pressure(self):
@@ -377,27 +428,51 @@ class KrpcBoundaryTests(unittest.TestCase):
         navigation = NavigationSample((10.0, 20.0, 30.0), (3.0, 5.0, 8.0), (0.0, 0.0, 1.0),
                                       (0.0, 0.0, 0.0), 0.0, 250.0)
         target_direction = (0.0, 0.0, 1.0)
-        with patch("landing.krpc_interface.monotonic", side_effect=(0.0, 0.1, 0.2, 0.4)):
-            self.adapter.draw_vectors(navigation, (60.0, 70.0, 8.5), target_direction)
-            calls = self.connection.drawing.add_line.call_args_list
-            self.assertEqual(len(calls), 3)
-            self.assertEqual(calls[0].args, ((30.0, 20.0, 10.0), (38.0, 25.0, 13.0), frame))
-            self.assertEqual(calls[1].args, ((30.0, 20.0, 10.0), (80.0, 20.0, 10.0), frame))
-            self.assertEqual(calls[2].args, ((30.0, 20.0, 10.0), (1.0, 70.0, 60.0), frame))
+        draw = self.adapter._draw_vector_frame
+        draw(navigation.position, navigation.velocity, (60.0, 70.0, 8.5), target_direction)
+        calls = self.connection.drawing.add_line.call_args_list
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[0].args, ((30.0, 20.0, 10.0), (38.0, 25.0, 13.0), frame))
+        self.assertEqual(calls[1].args, ((30.0, 20.0, 10.0), (80.0, 20.0, 10.0), frame))
+        self.assertEqual(calls[2].args, ((30.0, 20.0, 10.0), (1.0, 70.0, 60.0), frame))
 
-            moved = replace(navigation, position=(20.0, 30.0, 40.0))
-            self.adapter.draw_vectors(moved, None, target_direction)
-            lines[2].remove.assert_not_called()
-            self.adapter.draw_vectors(moved, (80.0, 90.0, 8.5), target_direction)
-            self.assertEqual(lines[0].start, (40.0, 30.0, 20.0))
-            self.assertEqual(lines[2].end, (1.0, 90.0, 80.0))
-            self.assertEqual(self.connection.drawing.add_line.call_count, 3)
-            self.adapter.draw_vectors(moved, None, target_direction)
-            lines[2].remove.assert_called_once()
+        moved = (20.0, 30.0, 40.0)
+        draw(moved, navigation.velocity, (80.0, 90.0, 8.5), target_direction)
+        self.assertEqual(lines[0].start, (40.0, 30.0, 20.0))
+        self.assertEqual(lines[2].end, (1.0, 90.0, 80.0))
+        self.assertEqual(self.connection.drawing.add_line.call_count, 3)
+        draw(moved, navigation.velocity, None, target_direction)
+        lines[2].remove.assert_called_once()
 
         self.adapter.close()
         for line in lines:
             line.remove.assert_called_once()
+
+    def test_vectors_refresh_at_60_hz_between_control_updates(self):
+        self.adapter.target_frame = object()
+        self.vessel.position = Mock(return_value=(40.0, 30.0, 20.0))
+        self.vessel.velocity = Mock(return_value=(8.0, 5.0, 3.0))
+        navigation = NavigationSample((0.0, 0.0, 30.0), (0.0, 0.0, -5.0), (0.0, 0.0, 1.0),
+                                      (0.0, 0.0, 0.0), 0.0, 250.0)
+        direction = (0.0, 0.0, 1.0)
+        # 三帧分别花费 4 ms，剩余时间才用于等待。只提交一次控制数据。
+        clock = [0.0, 0.004, 1/60 + 0.004, 2/60 + 0.004]
+        with patch("landing.krpc_interface.monotonic", side_effect=clock), \
+                patch.object(self.adapter._vector_stop, "wait", side_effect=[False, False, True]) as wait, \
+                patch.object(self.adapter, "_draw_vector_frame") as draw:
+            self.adapter.draw_vectors(navigation, None, direction)
+            worker = self.adapter._vector_thread
+            worker.join(timeout=1)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(draw.call_count, 3)
+            self.assertEqual(wait.call_count, 3)
+            for call in wait.call_args_list:
+                self.assertAlmostEqual(call.args[0], 1/60 - 0.004)
+            self.assertEqual(draw.call_args.args, ((20.0, 30.0, 40.0), (3.0, 5.0, 8.0), None, direction))
+            self.assertEqual(self.vessel.position.call_count, 2)
+            self.assertFalse(self.adapter._drawing_failed)
+        self.adapter.close()
+        self.assertIsNone(self.adapter._vector_thread)
 
     def test_drawing_failure_only_disables_drawing(self):
         state = self.adapter.read_state()
@@ -406,8 +481,10 @@ class KrpcBoundaryTests(unittest.TestCase):
         self.connection.drawing = SimpleNamespace(add_line=add_line)
         navigation = NavigationSample((0.0, 0.0, 30.0), (0.0, 0.0, -5.0), (0.0, 0.0, 1.0),
                                       (0.0, 0.0, 0.0), 0.0, 250.0)
-        with patch("landing.krpc_interface.monotonic", side_effect=(0.0, 0.3)), patch("landing.krpc_interface.stderr"):
+        with patch("landing.krpc_interface.stderr"):
             self.adapter.draw_vectors(navigation, None, (0.0, 0.0, 1.0))
+            self.adapter._vector_thread.join(timeout=1)
+            self.assertTrue(self.adapter._drawing_failed)
             self.adapter.draw_vectors(navigation, None, (0.0, 0.0, 1.0))
         add_line.assert_called_once()
         command = ActuatorCommand(0.35, False, None, False, False)

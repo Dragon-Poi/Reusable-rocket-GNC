@@ -11,7 +11,7 @@ UP: Vector = (0.0, 0.0, 1.0)
 # 标准重力用于比冲换算。飞行位置的实际重力单独由天体参数计算。
 STANDARD_GRAVITY = 9.80665
 
-
+# 定义计算
 def add(a: Vector, b: Vector) -> Vector:
     return a[0] + b[0], a[1] + b[1], a[2] + b[2]
 

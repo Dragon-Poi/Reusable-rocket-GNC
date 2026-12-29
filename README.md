@@ -1,4 +1,4 @@
-# KSP Reusable Rocket GNC — Precision Landing with kRPC
+# KSP Reusable Rocket GNC — Precision Landing with kRPC · v0.2.1
 
 English · [简体中文](README.zh-CN.md) · [Français](README.fr.md)
 
@@ -10,6 +10,19 @@ The project includes a 3D offline simulator that shares its flight state machine
 
 *Final approach to the Vehicle Assembly Building (VAB) roof in KSP after a flight that reached about 20 km above the launch pad.*
 
+## What changed in v0.2.1
+
+The rocket corrects its predicted impact point at altitude, then uses horizontal position and velocity feedback to line up with the roof. v0.2.1 carries the vertical speed target and feedforward acceleration across the end of alignment to prevent an abrupt throttle cut.
+
+Three KSP rooftop flights recorded horizontal errors of **0.479 m, 0.524 m and 0.537 m**. Throttle stayed above zero on all three flights from the end of alignment until touchdown shutdown. These results apply to the tested vehicle and save. The offline example uses different initial conditions.
+
+## Project layout
+
+- `landing/` — Flight controller, simulator, replay generator and web assets
+- `tests/` — Unit tests and optional browser export test
+- `docs/images/` — README illustrations
+- `logs/` — Local CSV flight logs and matching HTML replays, ignored by Git
+
 ## Quick start
 
 The project requires **Python 3.10 or later**. The examples use Python 3.12 and PowerShell. Run them from the repository root after cloning or downloading the project.
@@ -20,15 +33,15 @@ Install uv, then sync the dependencies from `uv.lock` and run the offline simula
 
 ```powershell
 uv sync --locked --python 3.12
-uv run --locked -m landing --simulate --log logs/simulation.csv
+uv run --locked -m landing --simulate
 ```
 
-The default simulation launches from the ground, aims for an apex **20,000 m** above the starting point, and targets a spot **250 m east** and **100 m north** of that point. The terminal reports the actual apex, touchdown speeds, tilt, and landing error. A sample run reached approximately **20,003 m**, landed **0.32 m** from the target, and touched down at a vertical speed of **1.59 m/s**.
+The default simulation launches from the ground, aims for an apex **20,000 m** above the starting point, and targets a spot **250 m east** and **100 m north** of that point. The terminal reports the actual apex, touchdown speeds, tilt, and landing error. A sample run reached approximately **20,003 m**, landed **1.27 m** from the target, and touched down at a vertical speed of **1.33 m/s**.
 
-Generate the replay with the following command, then open `logs/simulation.html` in a browser.
+The first run creates `logs/take01.csv`. Later runs increment the number. Use the actual path printed in the terminal for the replay command, then open the resulting HTML file in a browser.
 
 ```powershell
-uv run --locked -m landing.replay logs/simulation.csv -o logs/simulation.html
+uv run --locked -m landing.replay logs/take01.csv
 ```
 
 ### With Python and pip
@@ -38,8 +51,8 @@ With `python` available on your PATH, create a virtual environment, install the 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m landing --simulate --log logs/simulation.csv
-.\.venv\Scripts\python.exe -m landing.replay logs/simulation.csv -o logs/simulation.html
+.\.venv\Scripts\python.exe -m landing --simulate
+.\.venv\Scripts\python.exe -m landing.replay logs/take01.csv
 ```
 
 On macOS or Linux, create the environment with `python3 -m venv .venv` and use `.venv/bin/python` for the remaining commands.
@@ -75,9 +88,9 @@ Coordinates use decimal degrees. North and east are positive, while south and we
 This example uses a surveyed rooftop point on the Vehicle Assembly Building (VAB) at the Kerbal Space Center. Check the pad position and elevation in your own save, since facility upgrades and terrain mods can change the collision surface.
 
 ```powershell
-uv run --locked -m landing --leg-offset-m 8.5 --target-height-m 10000 `
+uv run --locked -m landing --leg-offset-m 8.5 --target-height-m 20000 `
   --target-latitude -0.096706 --target-longitude -74.618806 --target-altitude-m 175.5 `
-  --draw-vectors --log logs/vab_roof.csv
+  --draw-vectors --log logs/vab.csv
 ```
 
 Set `--target-altitude-m` to the elevation of the target surface above sea level. `--leg-offset-m` accounts for the distance from the center of mass to the landing feet. To measure a roof, cast down from above a candidate point with `space_center.raycast_distance()`, then pass the hit point to `body.altitude_at_position()` to obtain its elevation. [kRPC raycasting API](https://krpc.github.io/krpc/0.8.0/python/api/space-center/space-center.html)
@@ -122,7 +135,7 @@ Run `uv run --locked -m landing --help` for the full command-line help. With pip
 | `--stage-auto-separate` | `on` | Allow activation of the next stage to ignite the launch engines. Set to `off` to use active or directly restartable engines. |
 | `--draw-vectors` | Off | Display velocity, commanded direction, and predicted impact in KSP. |
 | `--record-trajectory`, `--no-record-trajectory` | On | Enable or disable recording the center-of-mass position in the body-fixed reference frame for KSP CSV logs. |
-| `--log` | `landing_flight.csv` | CSV output path. A new run overwrites a file at the same path. |
+| `--log` | `logs/take01.csv` onwards | Both live flights and simulations default to one above the highest take number in `logs`. Explicit paths must be new. Use “选择 CSV” in the offline replay to open one or more local logs and switch between them. |
 
 ### Offline simulation
 
@@ -154,23 +167,27 @@ Guidance integrates the unpowered trajectory in a body-centered, non-rotating fr
 
 During landing, the actuator prioritizes vertical braking. Remaining thrust, height above the target plane, and dynamic pressure limit lateral thrust. When the vessel is low, outside the target radius, and has enough thrust, propellant, and time, `landing_burn` targets an alignment height of about **80 m**. It allows up to **35 seconds** to close the lateral gap before continuing descent.
 
+The outer position loop commands motion toward the target at `min(0.25 × d, v_max)` m/s. For horizontal distance `d` and foot clearance `h` in meters, `v_max = min(22, max(1, 0.15 × h))`. The inner PI loop tracks horizontal velocity. With the default landing radius, alignment succeeds within **4 m** at up to **1.5 m/s** horizontally. A timeout or low fuel margin can also end alignment.
+
+On leaving alignment, guidance carries forward the last vertical speed target and feedforward acceleration. It ramps up the descent rate in game time, limiting the requested downward acceleration to the smaller of **2.5 m/s²** and **30%** of local gravity. The speed and feedforward blend into the braking profile together. If the braking margin runs out and the vessel is descending at or above the profile speed, the full braking profile takes priority immediately. The PID retains its history, throttle has no forced minimum, and ground contact commands shutdown.
+
 The propellant budget uses the resources reachable by the main engines. kRPC reads the available quantities, and the propellant that runs out first at the engine's mixture ratio limits the usable total. With multiple engines, the budget uses the largest available amount reported by any one engine to avoid double-counting shared tanks. This is a conservative estimate for engines fed by independent tanks.
 
 The controller is designed for short-range ballistic flights. Higher apices and more distant targets consume more of the braking and lateral correction budget. When the reserve is reached, the state machine prioritizes braking. The CSV records why the controller cut thrust early or skipped a correction.
 
 ## Technical roadmap
 
-Version 0.1.0 is the current implementation. Later versions are planned milestones.
+v0.2.0 and v0.2.1 use PID control. The later controllers are planned experiments.
 
 | Version | Scope | How it will be evaluated |
 | --- | --- | --- |
-| **0.1.0 · PID baseline** | The current controller combines vertical velocity PID with horizontal position and velocity control. A KSP test flight reached about 20 km above the launch pad and landed on the VAB roof. | Use the recorded flight as a reference for touchdown error, touchdown speeds, and the final descent. |
-| **0.1.1 · Smoother PID landing** | Start lateral alignment earlier when the braking margin allows it, shorten the low-altitude alignment, and smooth the transition into the final descent. Shape the vertical speed target to reduce abrupt throttle cutoffs and restarts. | Repeat the same flights and compare alignment time, vertical speed, and throttle traces while checking landing accuracy and touchdown speeds. |
-| **0.2.0 · Larger booster and lateral LQR** | Build a larger first stage sized to carry a future upper stage. Retune and record the PID baseline on that booster, then use a linear quadratic regulator (LQR) for terminal lateral position and velocity feedback. Keep the vertical PID and existing actuator limits for this comparison. | Use the same vehicle and landing scenarios to compare settling time, overshoot, and lateral thrust demand. |
-| **0.3.0 · Constrained MPC** | Use model predictive control (MPC) to coordinate lateral correction and vertical braking over a rolling horizon, with explicit limits on available thrust and commanded tilt. Use the baseline controller if the solver cannot return a usable command in time. | Compare landings near the thrust and tilt limits, and record tracking error, constraint violations, solver time, and fallback use. |
-| **0.4.0 · G-FOLD-inspired guidance** | Plan a powered-descent reference trajectory with propellant consumption as an objective. Pass it to a feedback controller for tracking. | Compare propellant use and touchdown results with the same vehicle, initial state, and tracking controller to isolate the change in guidance. |
+| **v0.2.0 · Precision landing** | Combine vertical PID with predicted impact correction and horizontal control. | Land on the VAB roof in KSP and log alignment and final descent. |
+| **v0.2.1 · Smooth approach (current)** | Carry the vertical speed reference across alignment, limit downward acceleration and blend feedforward. | Compare time at zero throttle, touchdown speeds and horizontal error across flights. |
+| **Planned · Larger booster and lateral LQR** | Build a larger first stage sized to carry a future upper stage. Retune and record the PID baseline on that booster, then use a linear quadratic regulator (LQR) for terminal lateral position and velocity feedback. Keep the vertical PID and existing actuator limits for this comparison. | Use the same vehicle and landing scenarios to compare settling time, overshoot, and lateral thrust demand. |
+| **Planned · Constrained MPC** | Use model predictive control (MPC) to coordinate lateral correction and vertical braking over a rolling horizon, with explicit limits on available thrust and commanded tilt. Use the baseline controller if the solver cannot return a usable command in time. | Compare landings near the thrust and tilt limits, and record tracking error, constraint violations, solver time, and fallback use. |
+| **Planned · G-FOLD-inspired guidance** | Plan a powered-descent reference trajectory with propellant consumption as an objective. Pass it to a feedback controller for tracking. | Compare propellant use and touchdown results with the same vehicle, initial state, and tracking controller to isolate the change in guidance. |
 
-**Shared flight tests.** From 0.2.0 onward, use the same booster for the controller comparisons. Repeat return-to-pad and VAB rooftop missions from comparable starting conditions. Record landing error, vertical and horizontal touchdown speeds, alignment time, throttle changes, and propellant used. Keep offline simulation and KSP results separate when comparing runs.
+**Shared flight tests.** Starting with the larger booster, use the same booster for the controller comparisons. Repeat return-to-pad and VAB rooftop missions from comparable starting conditions. Record landing error, vertical and horizontal touchdown speeds, alignment time, throttle changes, and propellant used. Keep offline simulation and KSP results separate when comparing runs.
 
 **Two-stage milestone.** Develop and test upper-stage orbital insertion independently. Once the upper stage can reach its target orbit consistently and the first stage can recover repeatably, integrate stage separation, the control handoff, and first-stage recovery in one KSP mission.
 
@@ -178,7 +195,7 @@ Version 0.1.0 is the current implementation. Later versions are planned mileston
 
 ### In-game vectors
 
-Enable `--draw-vectors` to draw lines in the KSP flight view. They update about five times per second.
+Enable `--draw-vectors` to draw lines in the KSP flight view. A separate drawing loop targets 60 Hz for position and velocity and uses the latest direction and impact prediction from the 20 Hz control loop. KSP frame rate and kRPC latency can limit the visible refresh rate.
 
 | Color | Meaning |
 | --- | --- |
@@ -216,6 +233,8 @@ uv run --locked -m landing.replay logs/return_to_pad.csv -o logs/return_to_pad.h
 ```
 
 Omit `-o` to write a report next to the CSV with the same base name and an `.html` extension. The file embeds Plotly and opens offline in a browser. Drag the time slider or select a sample on the trajectory or charts to inspect the position, phase, and braking margin together. Older logs that only record altitude display a vertical trajectory. The repository's [`landing/replay.html`](landing/replay.html) is the source template for generated reports.
+
+The replay opens in presentation mode. Add `--analysis` to open the 3D trajectory and charts first. Use **选择 CSV** to load multiple local logs. You can also sync local footage with the log and export the combined view as MP4 in a compatible browser.
 
 ![Offline flight replay showing the 3D flight path, vertical speed, thrust, and braking margin](docs/images/replay.jpg)
 
@@ -271,6 +290,12 @@ flowchart TD
 uv run --locked -m unittest discover -s tests -v
 ```
 
+The optional MP4 export test requires Chrome and generates its own sample log and video.
+
+```powershell
+uv run --locked --with playwright --with imageio-ffmpeg tests/replay_export_smoke.py
+```
+
 To update the Python kRPC client, sync the dependency and check the locked version.
 
 ```powershell
@@ -281,4 +306,4 @@ uv export --locked --no-emit-project --no-header -o requirements.txt
 
 Install the game plugin from the corresponding kRPC release. [uv dependency updates](https://docs.astral.sh/uv/concepts/projects/sync/#upgrading-locked-package-versions) · [kRPC releases](https://github.com/krpc/krpc/releases)
 
-The `landing/` and `tests/` directories, `pyproject.toml`, `uv.lock`, and `requirements.txt` provide the sources and dependencies for reproducing flights and running tests. CSV logs and standalone HTML reports generated in the repository root or in `logs/` can be shared as flight examples.
+Run from the repository root to keep default logs and replays in `logs/`. Keep the replay templates, scripts, styles and `vendor/` dependencies and licenses in `landing/`.

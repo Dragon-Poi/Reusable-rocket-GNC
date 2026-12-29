@@ -45,7 +45,7 @@ def main() -> int:
                         help="Include KSP body-fixed 3D positions in the CSV (default: on).")
     parser.add_argument("--draw-vectors", action="store_true",
                         help="Draw velocity, target attitude and predicted impact lines in KSP.")
-    parser.add_argument("--log", type=Path, default=Path("landing_flight.csv"), help="Flight CSV path.")
+    parser.add_argument("--log", type=Path, help="New CSV path (default: logs/take01.csv, take02.csv, ...).")
     args = parser.parse_args()
 
     # 先校验参数组合和数值范围，避免输入无效时已经连接游戏或打开输出日志。
@@ -79,6 +79,9 @@ def main() -> int:
             parser.error("--leg-offset-m is required in KSP mode and must be non-negative")
         if coordinates[0] is None and all(value is None for value in offsets):
             parser.error("Provide a KSP target with coordinates or east/north offsets")
+
+    if args.log is not None and args.log.exists():
+        parser.error(f"CSV already exists: {args.log}. Omit --log for automatic numbering.")
 
     interface: LandingInterface
     draw_vectors = None
@@ -133,7 +136,7 @@ def main() -> int:
         except BaseException:
             interface.close()
             raise
-        print(f"Flight CSV: {args.log.resolve()}")
+        print(f"Flight CSV: {runtime.recorder.path.resolve()}", flush=True)
         result = runtime.run()
     except (TelemetryError, KeyboardInterrupt, ValueError, OSError) as exc:
         print(f"Landing stopped: {exc}")

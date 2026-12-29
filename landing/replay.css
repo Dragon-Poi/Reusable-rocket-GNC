@@ -1,0 +1,143 @@
+* { box-sizing:border-box }
+:root { color-scheme:dark; font:15px/1.45 "Segoe UI","Microsoft YaHei",sans-serif;
+  --cyan:#89cddd; --dim:#a5adb7; --line:#30353a; --orange:#f49a3d; background:#101115; color:#f7f7f7 }
+body, h1, h2, p, dl, dd { margin:0 }
+[hidden], body.analysis .demo-only, body:not(.analysis) #sample-info { display:none !important }
+main { max-width:1600px; margin:auto; padding:0 2vw 12px }
+header, nav, .buttons, .timeline, .mast, .foot { display:flex; align-items:center; gap:8px }
+header { height:62px; gap:16px }
+h1 { font-size:20px; white-space:nowrap }
+.recordings { display:flex; gap:8px; align-items:center; min-width:0 }
+#takes { min-width:0; max-width:32vw; text-overflow:ellipsis; color:var(--cyan) }
+#csv-status:not(:empty) { color:#ffc280; padding:0 0 10px; overflow-wrap:anywhere }
+nav { margin-left:auto; flex:none }
+button,select,input::file-selector-button { font:inherit; font-size:14px; cursor:pointer; padding:7px 11px;
+  color:inherit; background:#191c21; border:1px solid var(--line); border-radius:6px; white-space:nowrap }
+button:hover,select:hover { border-color:var(--cyan) }
+button:disabled,select:disabled { opacity:.45; cursor:default }
+button[aria-pressed=true], #play { color:#032329; font-weight:600; background:var(--cyan); border-color:transparent }
+.deck { margin:12px auto 0; width:min(100%,1260px) }
+.buttons { flex-wrap:wrap }
+.spacer { flex:1 }
+#play { min-width:68px }
+#jump { max-width:100%; min-width:168px }
+.timeline { gap:16px; font:14px Consolas,monospace; color:#c8d8eb; margin-bottom:9px }
+.rail { position:relative; flex:1; display:flex; align-items:center; height:26px }
+#sample { width:100%; margin:0; accent-color:var(--cyan); cursor:pointer }
+#markers { position:absolute; inset:0 8px; pointer-events:none }
+#markers i { position:absolute; height:5px; width:2px; top:0; background:#f7b466 }
+details { margin-top:12px; color:var(--dim); font-size:14px }
+summary { cursor:pointer; width:fit-content }
+details .buttons,details p { margin-top:8px }
+#file { max-width:100% }
+#export-settings { border-top:1px solid var(--line); padding-top:12px; margin-top:12px }
+#export-video { background:var(--cyan); color:#032329; font-weight:600 }
+#export-info { color:var(--cyan); overflow-wrap:anywhere }
+#export-dialog { border:1px solid var(--line); border-radius:12px; padding:20px; background:#101115; width:min(94vw,540px) }
+#export-dialog::backdrop { background:#050609de }
+#export-title { font-size:18px; margin:0 0 14px }
+#export-preview { width:100%; display:block; background:black }
+#export-progress { width:100%; accent-color:var(--cyan); margin:14px 0 }
+#export-status { font-variant-numeric:tabular-nums; color:var(--cyan) }
+#screen.exporting { position:fixed; left:-2000px; top:0; width:1920px; height:1080px }
+.hint { color:var(--dim); font-size:12px; text-align:center; margin-top:8px }
+.error,#sync-info { color:#ffc280; overflow-wrap:anywhere }
+body.analysis #sample-info { display:block; margin-top:10px; color:#c7dce9; overflow-wrap:anywhere }
+.charts { display:grid; grid-template-columns:minmax(0,1.05fr) minmax(0,1fr); gap:14px; margin-top:14px }
+.panel { padding:14px 12px; border-radius:10px; background:white; color:#1e3741; min-width:0 }
+.panel h2 { font-size:18px }
+.panel p { font-size:14px; margin:4px 0; color:#476069 }
+#trajectory,#telemetry { height:540px!important }
+
+/* 录屏边界就是 screen，竖版和分屏共用同一个 640:1080 面板。 */
+#studio { --available:max(320px,100dvh - 229px); display:grid; place-items:center; background:#000; overflow:hidden }
+#screen { display:flex; width:min(100%,calc(var(--available) * 16 / 9)); aspect-ratio:16/9; overflow:hidden }
+#screen.strip { width:min(100%,calc(var(--available) * 16 / 27)); aspect-ratio:16/27 }
+#film { width:66.666667%; height:100%; object-fit:cover; background:black }
+#film.contain { object-fit:contain }
+#broadcast { container-type:size; width:100%; height:100%; display:flex; flex-direction:column;
+  background:#08090b; font-variant-numeric:tabular-nums; overflow:hidden }
+.split #broadcast { width:33.333333% }
+.mast,.foot { flex:none; justify-content:space-between; padding:0 4.5cqw; font-size:1.55cqw; gap:1cqw }
+.mast { height:13.6cqh; border-bottom:1px solid var(--line) }
+.mast div { min-width:0; display:flex; align-items:center; gap:1.5cqw }
+.mast b { border-left:.35cqw solid var(--cyan); padding-left:1cqw; font-size:1.95cqw; letter-spacing:.12em; white-space:nowrap }
+#target { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--dim) }
+.mast time { flex:none; color:var(--cyan); font-family:Consolas,monospace; font-size:1.85cqw }
+.foot { height:11cqh; border-top:1px solid var(--line); font-size:1.5cqw; color:var(--dim); white-space:nowrap }
+.foot b { color:white; font-weight:500; margin-left:.55em }
+.instruments { flex:1; min-height:0; display:flex; align-items:center }
+#map { width:56.25%; height:100%; display:block; background:#050507; border-right:1px solid var(--line) }
+.readings { width:43.75%; padding:0 4.4cqw 0 2.55cqw; font-size:1.55cqw }
+#phase { font-weight:600; letter-spacing:.08em; color:var(--cyan); font-size:1.65cqw }
+#question { font-size:2.35cqw; margin:.4cqw 0 1.05cqw; line-height:1.35; font-weight:600 }
+.primary { color:var(--orange) }
+#caption,dt { color:var(--dim) }
+#value { font:600 4.65cqw/1.2 "Segoe UI",sans-serif; font-variant-numeric:tabular-nums; letter-spacing:-.03em }
+#unit { font-size:1.85cqw }
+.meter { position:relative; margin:.75cqw 0 1.15cqw; height:.38cqw; background:#282c31 }
+.meter > div { height:100%; background:var(--orange) }
+.meter i { position:absolute; background:white; width:max(1.5px,.15cqw); top:-110%; bottom:-110%;
+  transform:translateX(-50%); box-shadow:0 0 1px #000 }
+.legend { display:flex; align-items:baseline; gap:.68em; white-space:nowrap; color:var(--dim) }
+.legend b { color:#fff; font-weight:500 }
+.goal, #reference { margin-left:auto; font-size:.91em; color:#e4e6eb }
+.legend .observed { color:var(--dim) }
+#speeds .meter { margin:.5em 0 .85em; height:.2em }
+#speeds .meter > div { background:var(--cyan) }
+#speeds .legend { font-size:.97em }
+#speeds .goal:not(.observed)::before, #reference:not(:empty)::before {
+  content:""; display:inline-block; width:.1em; height:.73em; background:white; margin-right:.4em }
+dl div { display:flex; justify-content:space-between; align-items:baseline; gap:1cqw; line-height:1.75 }
+#calculation { border-block:1px solid var(--line); padding:.82cqw 0; margin-top:1.05cqw }
+#calculation .legend { font-size:.92em; color:#d5d9de; justify-content:space-between }
+#source { font:1em Consolas,monospace; color:var(--orange) }
+.equation { display:flex; align-items:center; justify-content:space-between; white-space:nowrap; margin-top:.28em }
+#formula { font:1.23em/1.35 "Cambria Math",Cambria,serif; color:#ffbb74 }
+#formula sub { font: .64em "Microsoft YaHei",sans-serif; vertical-align:-.22em }
+#result { font-weight:600 }
+#action { margin-top:.9cqw; color:var(--cyan); font-size:1.66cqw; font-weight:600 }
+#action::before { content:"› "; margin-right:.25em }
+@container (aspect-ratio < 1/1) {
+  .mast,.foot { padding:0 5.4cqw; font-size:3.3cqw }
+  .mast { height:7.6cqh }
+  .mast b { font-size:4cqw; padding-left:2cqw; border-width:.7cqw }
+  .mast div { gap:2.4cqw }
+  .mast time { font-size:3.85cqw }
+  .foot { height:7.5cqh; font-size:3cqw; gap:0 }
+  .foot b { display:block; margin:0; font-size:3.5cqw }
+  .instruments { flex-direction:column }
+  #map { width:100%; height:47%; flex:none; border-right:0; border-bottom:1px solid var(--line) }
+  .readings { width:100%; padding:2cqw 6cqw 0; font-size:3.4cqw }
+  #phase { font-size:3.35cqw }
+  #question { font-size:4.7cqw; margin:.5cqw 0 1.1cqw }
+  #value { font-size:9.3cqw }
+  #unit { font-size:4cqw }
+  .meter { margin:1cqw 0 1.6cqw; height:.7cqw }
+  #speeds .meter { margin:.35em 0 .6em }
+  dl div { line-height:1.56 }
+  #calculation { margin-top:1.8cqw; padding:1.25cqw 0 }
+  #action { margin-top:1.55cqw; font-size:3.65cqw }
+}
+body.clean { overflow:hidden; cursor:none }
+body.clean main { padding:0; max-width:none }
+body.clean main > :not(#studio) { display:none!important }
+body.clean #studio { --available:100dvh; height:100dvh; background:#000 }
+@media(max-width:950px){
+  .charts { grid-template-columns:minmax(0,1fr) }
+  #trajectory { height:410px!important }
+  .spacer { display:none }
+  #studio { --available:max(320px,100dvh - 285px) }
+}
+@media(max-width:700px){
+  header { gap:6px; flex-wrap:wrap; height:auto; padding:10px 0 }
+  .recordings { order:3; width:100% }
+  #takes { flex:1; max-width:none }
+}
+@media(max-width:570px){
+  .buttons { gap:5px }
+  button,select { padding:7px; font-size:13px }
+  .timeline { gap:7px; font-size:12px }
+  .hint { text-align:left }
+  #jump { min-width:0 }
+}

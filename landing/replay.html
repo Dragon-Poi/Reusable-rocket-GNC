@@ -1,104 +1,159 @@
 <!doctype html>
-<!-- 由 replay.py 填充数据并生成独立报告。这里保留页面结构、样式与浏览器端交互。 -->
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>飞行回放 · $name</title>
-  <style>
-    :root { color-scheme: light; font: 15px/1.5 system-ui, "Microsoft YaHei", sans-serif; color: #223630; background: #edf3f1; }
-    * { box-sizing: border-box; }
-    body { margin: 0; }
-    main { max-width: 1520px; margin: auto; padding: clamp(16px, 3vw, 44px); }
-    header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; margin-bottom: 16px; }
-    h1, h2, p { margin: 0; }
-    h1 { font-size: clamp(24px, 3vw, 36px); }
-    h2 { font-size: 18px; }
-    .context { color: #4c675e; overflow-wrap: anywhere; }
-    .controls, .panel { background: white; border: 1px solid #d3e1dc; border-radius: 14px; }
-    .controls { display: grid; grid-template-columns: max-content minmax(100px, 1fr) max-content; gap: 6px 14px; align-items: center; padding: 12px 16px; }
-    .controls input { width: 100%; margin: 0; accent-color: #a9431e; }
-    .controls output { grid-column: 1 / -1; overflow-wrap: anywhere; }
-    .time { font-variant-numeric: tabular-nums; }
-    /* 宽屏并排显示轨迹与遥测。窄屏时切为单列并缩短轨迹区高度。 */
-    .charts { margin-top: 14px; display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 14px; }
-    .panel { min-width: 0; padding: 14px 12px 8px; }
-    .panel h2, .panel p { margin-inline: 5px; }
-    .panel p { margin-top: 4px; }
-    #trajectory, #telemetry { height: 570px !important; }
-    .error { color: #8c2c17; margin-top: 12px; overflow-wrap: anywhere; }
-    @media (max-width: 950px) {
-      .charts { grid-template-columns: minmax(0, 1fr); }
-      #trajectory { height: 440px !important; }
-    }
-    @media (max-width: 480px) {
-      .panel { padding-inline: 4px; }
-      #trajectory { height: 340px !important; }
-    }
-  </style>
+  <style>$style</style>
 </head>
 <body>
   <main>
     <header>
       <h1>飞行回放</h1>
-      <p class="context">$name</p>
+      <div class="recordings">
+        <button id="open-csv" title="可同时选择多份飞行日志，仅在本机读取">选择 CSV</button>
+        <input id="csv-files" type="file" accept=".csv,text/csv" multiple hidden>
+        <select id="takes" aria-label="切换飞行记录"><option value="0">$name · 内嵌</option></select>
+      </div>
+      <nav aria-label="回放模式">
+        <button id="demo" aria-pressed="true">视频演示</button>
+        <button id="engineering" aria-pressed="false">工程分析</button>
+      </nav>
     </header>
-    <div class="controls">
-      <label for="sample">回放时间</label>
-      <!-- 滑块存储采样索引，实际经过时间显示在旁边。等两幅图加载后才启用。 -->
-      <input id="sample" type="range" min="0" max="$last" value="$first" step="1" disabled>
-      <span class="time" id="clock" aria-hidden="true"></span>
-      <output for="sample" id="sample-info" class="context"></output>
+    <div id="csv-status" role="status"></div>
+    <div id="errors">$errors</div>
+    <div id="studio">
+      <div id="screen">
+        <video id="film" playsinline preload="metadata" hidden></video>
+        <section id="broadcast" aria-label="任务演示">
+          <div class="mast"><div><b>定点回收</b><span id="target"></span></div><time id="elapsed"></time></div>
+          <div class="instruments">
+            <canvas id="map" role="img" aria-label="火箭飞行阶段示意、目标俯视或程序模块图"></canvas>
+            <div class="readings">
+              <div id="phase" aria-live="polite"></div>
+              <h2 id="question"></h2>
+              <div class="primary">
+                <div class="legend"><span id="caption"></span><span id="reference"></span></div>
+                <div><strong id="value"></strong> <span id="unit"></span></div>
+                <div class="meter"><div id="bar"></div><i id="tick"></i></div>
+              </div>
+              <dl>
+                <div><dt></dt><dd></dd></div>
+                <div><dt></dt><dd></dd></div>
+                <div><dt></dt><dd></dd></div>
+              </dl>
+              <div id="speeds" hidden>
+                <div id="horizontal">
+                  <div class="legend"><span>水平速度</span><b></b><span class="goal"></span></div>
+                  <div class="meter"><div></div><i></i></div>
+                </div>
+                <div id="vertical">
+                  <div class="legend"><span>竖直速度</span><b></b><span class="goal"></span></div>
+                  <div class="meter"><div></div><i></i></div>
+                </div>
+              </div>
+              <section id="calculation" aria-label="当前阶段核心公式" hidden>
+                <div class="legend"><span id="calculation-name"></span><code id="source"></code></div>
+                <div class="equation"><span id="formula"></span><strong id="result"></strong></div>
+              </section>
+              <div id="action"></div>
+            </div>
+          </div>
+          <div class="foot">
+            <span id="height"></span>
+            <span id="speed"></span>
+            <span id="power"></span>
+          </div>
+        </section>
+      </div>
     </div>
-    <!-- 错误事件由生成器插入，轨迹和遥测片段则由 Plotly 生成。第一幅图包含离线使用的脚本。 -->
-    $errors
-    <div class="charts">
-      <section class="panel" aria-labelledby="track-title">
-        <h2 id="track-title">三维飞行轨迹</h2>
-        <p class="context">$note</p>
-        $trajectory
-      </section>
-      <section class="panel" aria-labelledby="telemetry-title">
-        <h2 id="telemetry-title">遥测曲线</h2>
-        <p class="context">实测推力采于当帧指令下发前。灰色竖线标出阶段切换。</p>
-        $telemetry
-      </section>
+    <div class="deck">
+      <div class="timeline">
+        <time id="clock"></time>
+        <div class="rail"><div id="markers"></div>
+          <input type="range" id="sample" aria-label="回放时间" min="0" max="$last" value="$first" step="any">
+        </div>
+        <time id="end"></time>
+      </div>
+      <div class="buttons">
+        <button id="prev" title="上一采样（←）" aria-label="上一采样">❮</button>
+        <button id="play" title="播放或暂停（空格）">播放</button>
+        <button id="next" title="下一采样（→）" aria-label="下一采样">❯</button>
+        <select id="rate" aria-label="回放倍速">
+          <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+          <option value="1" selected>1×</option><option value="2">2×</option>
+          <option value="4">4×</option><option value="8">8×</option>
+        </select>
+        <select id="jump" aria-label="跳转到阶段"></select>
+        <span class="spacer"></span>
+        <select id="view" aria-label="图示" class="demo-only">
+          <option value="auto">自动切图</option><option value="profile">任务剖面</option><option value="plan">落点俯视</option>
+        </select>
+        <button id="modules" class="demo-only" aria-pressed="false" title="切换程序模块与飞行图示（M）">模块图 M</button>
+        <select id="format" aria-label="画幅" class="demo-only">
+          <option value="wide">横屏 16:9</option><option value="strip">竖屏 640:1080</option>
+          <option value="split" disabled>录像 + 解说</option>
+        </select>
+        <button id="clean" class="demo-only" title="按 H 恢复，或双击画面">纯画面 H</button>
+        <button id="full" class="demo-only" title="全屏录制，按 Esc 退出">全屏 F</button>
+      </div>
+      <output id="sample-info" for="sample"></output>
+      <details class="demo-only" id="sync">
+        <summary>匹配本地游戏录像</summary>
+        <div class="buttons">
+          <input type="file" id="file" accept="video/*" aria-label="选择本地录像">
+          <button id="align" disabled>对齐此帧</button>
+          <button id="reset" disabled>清除同步点</button>
+          <button id="remove" disabled>移除录像</button>
+          <label><input id="contain" type="checkbox"> 保留完整画面</label>
+        </div>
+        <p>先跳到点火等事件，暂停时拖动左侧录像的进度条找到同一瞬间，点击「对齐此帧」。可重复添加同步点。录像仅在本机读取。</p>
+        <p id="sync-info" role="status"></p>
+        <div class="buttons" id="export-settings">
+          <button id="export-video" disabled>导出解说视频</button>
+          <select id="export-range" aria-label="导出范围">
+            <option value="flight">同步飞行段</option>
+            <option value="whole">整段录像</option>
+          </select>
+          <select id="export-fps" aria-label="导出帧率">
+            <option value="60">1080p 60 帧</option>
+            <option value="30">1080p 30 帧</option>
+          </select>
+          <label><input id="export-audio" type="checkbox" checked> 保留原声</label>
+        </div>
+        <p>MP4 · 左侧游戏，右侧当前图示和解说。按录像原速逐帧合成，预览倍速不影响导出。同步飞行段会在片源允许时多留 1 秒接地画面。</p>
+        <p id="export-info" role="status"></p>
+      </details>
+      <p class="hint demo-only">空格 播放 / 暂停　　← → 逐帧　　M 切换模块图　　H 隐藏 / 恢复控制栏　　F 全屏　　双击画面切换纯画面</p>
+    </div>
+    <div id="analysis" hidden>
+      <div class="charts">
+        <section class="panel">
+          <h2>三维飞行轨迹</h2><p id="trajectory-note">$note</p>
+          $trajectory
+        </section>
+        <section class="panel">
+          <h2>遥测曲线</h2><p>实测推力采于当帧指令下发前。灰色竖线标出阶段切换。</p>
+          $telemetry
+        </section>
+      </div>
     </div>
   </main>
-  <script>
-    window.addEventListener("load", () => {
-      const slider = document.getElementById("sample");
-      const clock = document.getElementById("clock");
-      const info = document.getElementById("sample-info");
-      const trajectory = document.getElementById("trajectory");
-      const telemetry = document.getElementById("telemetry");
-      // 第一条轨迹存放完整采样，第二条只画当前采样的标记点。
-      const path = trajectory.data[0];
-
-      function select(index) {
-        // 额外数据的字段顺序由 replay.py 固定，与轨迹坐标使用同一个索引。
-        const [time, phase, reason, status, margin] = path.customdata[index];
-        slider.value = index;
-        clock.textContent = time.toFixed(2) + " s";
-        slider.setAttribute("aria-valuetext", clock.textContent);
-        info.textContent = [phase, reason === "hold" ? "" : reason, status, "制动余量 " + margin]
-          .filter(Boolean).join(" · ");
-        // 只改动当前点和遥测图的时间竖线，整段轨迹与阶段换线留在原位。
-        Plotly.restyle(trajectory, { x: [[path.x[index]]], y: [[path.y[index]]], z: [[path.z[index]]] }, [1]);
-        Plotly.relayout(telemetry, { "shapes[0].x0": time, "shapes[0].x1": time });
-      }
-
-      slider.disabled = slider.min === slider.max;
-      slider.addEventListener("input", () => select(Number(slider.value)));
-      // 点击曲线或原始轨迹也可跳转到对应采样。单采样报告禁用拖动。
-      telemetry.on("plotly_click", ({ points }) => {
-        if (points.length) select(points[0].pointNumber);
-      });
-      trajectory.on("plotly_click", ({ points }) => {
-        if (points[0]?.curveNumber === 0) select(points[0].pointNumber);
-      });
-      select(Number(slider.value));
-    });
-  </script>
+  <dialog id="export-dialog" aria-labelledby="export-title">
+    <h2 id="export-title">正在合成解说视频</h2>
+    <canvas id="export-preview" width="480" height="270"></canvas>
+    <progress id="export-progress" max="1" value="0"></progress>
+    <div class="buttons"><span id="export-status" role="status"></span>
+      <span class="spacer"></span><button id="export-cancel">取消导出</button>
+    </div>
+  </dialog>
+  <script id="flight" type="application/json">$data</script>
+  <script id="csv-schema" type="application/json">$schema</script>
+  <!-- Mediabunny 1.66.8 (MPL-2.0), unmodified bundle and source:
+       https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.8.tgz -->
+  <script>$media</script>
+  <script>$exporter</script>
+  <script>$player</script>
+  <script>$picker</script>
 </body>
 </html>

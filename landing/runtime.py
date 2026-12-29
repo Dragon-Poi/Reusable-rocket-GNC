@@ -78,12 +78,13 @@ class LandingRuntime:
             while True:
                 tick_start = monotonic()
                 state = self.interface.read_state()
+                # 全程遥测检查。起飞、滑行和下降都依赖当前帧，遥测失效时中止飞行控制。
                 if not state.valid:
                     raise TelemetryError(f"Invalid flight data: {state.invalid_reason}")
                 navigation = state.navigation
+                # 落点导航检查。相对落点的导航数据缺失时，无法继续预测落点和控制进近。
                 if navigation is None:
                     raise TelemetryError("Target-relative telemetry is missing")
-                # 同时校验飞行状态和定点导航数值。无效样本中止循环，防止参与预测和推力运算。
                 values = (
                     state.ut_s, state.dt_s, state.height_m, state.angular_rate_rps,
                     state.mass_kg, state.dry_mass_kg, state.max_thrust_n, state.actual_thrust_n, state.gravity_mps2,
@@ -91,12 +92,15 @@ class LandingRuntime:
                     *navigation.drag_force_n, navigation.dynamic_pressure_pa, navigation.specific_impulse_s,
                     state.fuel_mass_kg,
                 )
+                # 推力和轨迹计算前检查数值是否有限，以及时间步长、质量、比冲和燃料余量是否合法。
                 if (not all(map(isfinite, values)) or state.dt_s <= 0.0 or state.mass_kg <= 0.0
                         or navigation.specific_impulse_s <= 0.0 or state.fuel_mass_kg < 0.0):
                     raise TelemetryError("Invalid target-relative flight or propulsion telemetry")
+                # 第一次有效采样建立本次运行的起点，后续用它计算任务耗时和估算耗油量。
                 if initial is None:
                     initial = state
                 elapsed = state.ut_s - initial.ut_s
+                # 全程超时保护。游戏时间超过任务上限时，进入异常处理并尝试停推。
                 if elapsed > self.max_runtime_s:
                     raise TelemetryError("Landing runtime limit reached")
 
@@ -106,7 +110,8 @@ class LandingRuntime:
                 decision = self.state_machine.update(
                     state, prediction, navigation, remaining_runtime_s=self.max_runtime_s - elapsed,
                 )
-                # 阶段一变就清除 PID 和上一阶段执行反馈。低空对点与继续下降同属着陆点火阶段。
+                # 飞行阶段切换时清零 PID 并丢弃上一阶段反馈，避免旧误差影响新阶段。
+                # 低空对点和继续下降都属于着陆点火阶段，切换制导目标时会沿用 PID 历史。
                 if decision.changed:
                     self.controller.reset()
                     feedback = None
@@ -116,10 +121,13 @@ class LandingRuntime:
                 )
                 # 只有动力阶段产生推力需求。其余阶段依靠执行器的默认零油门和阶段姿态。
                 demand = None
+                # 动力上升。起飞和爬升时请求全油门对应的向上推力，由执行器检查姿态是否允许点火。
                 if decision.phase is Phase.LAUNCH_ASCENT:
                     demand = self.ascent_controller.calculate(state, plan)
+                # 空中落点修正。对准后沿选定方向短时点火，减小预测落点的水平偏差。
                 elif decision.phase is Phase.CORRECTION_BURN:
                     demand = correction_demand(state, prediction, self.state_machine.correction_direction)
+                # 着陆点火。竖直速度 PID 控制减速和下降，横向控制将火箭引向目标落点。
                 elif decision.phase is Phase.LANDING_BURN:
                     demand = self.controller.calculate_landing(
                         state, plan, navigation, prediction.target_leg_height_m, feedback,
@@ -137,10 +145,12 @@ class LandingRuntime:
                     prediction=prediction, command=command,
                     countdown_remaining_s=self.state_machine.countdown_remaining(state.ut_s),
                 )
-                # 模拟器可直接提供插值的触地速度。KSP 接地后的速度可能已经改变，因此通常取接地前一帧估计。
+                # 接地关机。关机指令已下发，此处分开评估软着陆与落点精度，再结束飞行循环。
                 if decision.phase is Phase.TOUCHDOWN_SHUTDOWN:
+                    # 接地可能改变速度和姿态，优先用接地前一帧估算，首帧即接地时用当前帧。
                     contact = previous.navigation if previous is not None else navigation
                     assert contact is not None
+                    # 模拟器提供插值触地速度时直接使用，否则取所选帧的竖直速度绝对值。
                     speed = (state.touchdown_speed_mps if state.touchdown_speed_mps is not None
                              else abs(contact.velocity[2]))
                     horizontal = hypot(*contact.velocity[:2])
@@ -157,11 +167,11 @@ class LandingRuntime:
                         miss_m=miss, apex_m=apex_m, fuel_used_kg=max(0.0, initial.mass_kg - state.mass_kg),
                         elapsed_s=elapsed,
                     )
-                # 画线复用本帧遥测和预测，放在指令下发与日志记录之后。
+                # 飞行可视化。启用画线时，用本帧数据绘制速度、预测落点和指令朝向。
                 if self.draw_vectors is not None:
                     self.draw_vectors(navigation, prediction.impact_position, command.target_direction)
                 previous = state
-                # 只等待本周期用剩的墙钟时间。控制与倒计时仍使用遥测的游戏时间。
+                # 实时模式按墙钟时间补足本轮控制周期。飞行控制与倒计时仍使用遥测的游戏时间。
                 if self.realtime:
                     sleep(max(0.0, self.period_s - (monotonic() - tick_start)))
         # 遥测、执行或运行失败时先尝试停止推力，再写错误行并把原异常交给入口处理。

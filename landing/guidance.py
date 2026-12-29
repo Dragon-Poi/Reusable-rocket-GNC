@@ -1,11 +1,17 @@
 """根据当前状态预测触地，并为所选飞行阶段生成速度目标。"""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import exp, sqrt
 
 from .model import STANDARD_GRAVITY, UP, VehicleModel, add, angle_deg, forecast_ballistic, forecast_braking, length
 from .types import FlightState, GuidancePlan, NavigationSample, Phase, Vector
+
+
+# 对点结束后逐步恢复下降。速度向上为正，以下三项均为正的幅值。
+DESCENT_ACCEL_MPS2 = 2.5
+TRANSITION_JERK_MPS3 = 16.0
+BRAKE_BLEND_MPS = 5.0
 
 
 @dataclass(frozen=True)
@@ -39,6 +45,37 @@ class VerticalGuidance:
     # 等效阻力面积由遥测逐帧更新。参考初始径向距离在首帧建立后固定。
     drag_area_m2: float = 0.0
     launch_radius_m: float | None = None
+    # 仅在对点和恢复下降期间保存独立的速度、加速度参考，单位为 m/s、m/s²。
+    _descent_ramp: tuple[float, float] | None = field(default=None, init=False, repr=False)
+
+    def _resume_descent(self, s: FlightState, brake_speed: float, brake_accel: float) -> tuple[float, float]:
+        if self._descent_ramp is None:
+            return brake_speed, brake_accel
+
+        # 从最后一帧对点前馈平滑过渡到受控下落，按实际游戏步长积分得到匹配的目标竖速。
+        speed, accel = self._descent_ramp
+        down = min(DESCENT_ACCEL_MPS2, 0.3 * s.gravity_mps2)
+        next_accel = max(-down, accel - TRANSITION_JERK_MPS3 * s.dt_s)
+        # 这一步可能中途到达加速度下限，剩余时间按恒加速度积分。
+        slew_time = max(0.0, (accel - next_accel) / TRANSITION_JERK_MPS3)
+        speed += next_accel * s.dt_s + 0.5 * (accel - next_accel) * slew_time
+        self._descent_ramp = speed, next_accel
+
+        # 取两条速度曲线中较慢的下降速度。交界处用二次曲线平滑取大值，
+        # 对混合后的速度求导得到前馈。混合结果不回写，避免每帧累积偏差。
+        delta = brake_speed - speed
+        width = min(BRAKE_BLEND_MPS, -brake_speed)
+        if delta >= width:
+            self._descent_ramp = None
+            return brake_speed, brake_accel
+        if delta <= -width:
+            return speed, next_accel
+        weight = (delta + width) / (2.0 * width)
+        feedforward = next_accel + weight * (brake_accel - next_accel)
+        if -brake_speed < BRAKE_BLEND_MPS:
+            # 低速时混合区随制动速度一起收窄，宽度变化率为 -brake_accel。
+            feedforward -= weight * (1.0 - weight) * brake_accel
+        return speed + width * weight**2, feedforward
 
     def predict(self, s: FlightState, navigation: NavigationSample, phase: Phase) -> LandingPrediction:
         model = self.model
@@ -103,11 +140,20 @@ class VerticalGuidance:
             # 下降时根据实际速度与目标速度的比值缩放前馈，上限为完整的曲线前馈。
             if target_speed < 0.0:
                 feedforward = slope * min(1.0, max(0.0, s.vertical_speed_mps / target_speed))
+            if alignment_height_m is not None:
+                self._descent_ramp = target_speed, feedforward
+            elif prediction.braking_margin_m <= 0.0 and s.vertical_speed_mps <= target_speed:
+                # 已超出制动曲线且高度余量用尽，立即采用完整的制动前馈。
+                self._descent_ramp = None
+            else:
+                target_speed, feedforward = self._resume_descent(s, target_speed, feedforward)
+        else:
+            self._descent_ramp = None
         return GuidancePlan(
             # 起飞时记录目标顶点，对点时记录目标腿端高度，普通着陆以目标平面零高为准。
             target_height_m=vertical_target,
             target_vertical_speed_mps=target_speed,  # 向上为正，向下为负（米/秒）。
-            feedforward_accel_mps2=feedforward,  # 沿速度曲线下降时需要的向上加速度。
+            feedforward_accel_mps2=feedforward,  # 向上为正，恢复下降时允许负前馈。
             planned_at_ut_s=s.ut_s,  # 计划生成时的游戏时间。
             valid_until_ut_s=s.ut_s + 0.6,  # 过期计划由执行接口拒绝。
             # 高度余量和剩余燃料同时满足估算条件时标记可行。阶段切换仍由状态机决定。
